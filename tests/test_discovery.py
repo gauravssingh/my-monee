@@ -34,3 +34,40 @@ def test_discovery_skips_otp_and_accepts_spend() -> None:
     provider, score = rules.detect_provider(spend)
     assert provider == "hdfc_alerts"
     assert score >= 0.35
+
+
+def test_discovery_ignores_undotted_alias_recipient() -> None:
+    rules = load_discovery_rules()
+    
+    # Message sent to janedoe86@example.com (no dots) -> should be excluded
+    wrong_recipient_msg = GmailMessage(
+        id="3",
+        thread_id=None,
+        sender="alerts@hdfcbank.net",
+        subject="Alert : transaction of Rs.500",
+        snippet="spent",
+        received_at=datetime.now(timezone.utc),
+        label_ids=[],
+        headers={"to": "janedoe86@example.com", "from": "alerts@hdfcbank.net"},
+        body_text="Rs.500 spent at MERCHANT",
+        body_html=None,
+    )
+    is_cand, reason = rules.is_financial_candidate(wrong_recipient_msg)
+    assert is_cand is False
+    assert reason == "excluded_recipient"
+
+    # Message sent to jane.doe.86@example.com (with dots) -> should be accepted
+    correct_recipient_msg = GmailMessage(
+        id="4",
+        thread_id=None,
+        sender="alerts@hdfcbank.net",
+        subject="Alert : transaction of Rs.500",
+        snippet="spent",
+        received_at=datetime.now(timezone.utc),
+        label_ids=[],
+        headers={"to": "jane.doe.86@example.com", "from": "alerts@hdfcbank.net"},
+        body_text="Rs.500 spent at MERCHANT",
+        body_html=None,
+    )
+    is_cand, reason = rules.is_financial_candidate(correct_recipient_msg)
+    assert is_cand is True
