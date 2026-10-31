@@ -219,6 +219,72 @@ INR 1193000
     assert tx.transaction_date.month == 6
 
 
+def test_axis_foreign_currency_card_alert_never_uses_the_credit_limit() -> None:
+    parser = AxisBankParser()
+    body_text = """
+USD 12.74 spent on credit card no. XX7315|19-10-2026 Dear Jane Doe,
+Here's the summary of your Axis Bank Credit Card Transaction:
+Transaction Amount:
+USD 12.74
+Merchant Name:
+OPENROUTER,
+Date & Time:
+19-10-2026, 06:50:08 IST
+Available Limit*:
+INR 1103269.04
+Total Credit Limit*:
+INR 1193000
+"""
+    email = EmailContext(
+        message_id="axis-cc-usd-1",
+        thread_id="t_cc_usd",
+        sender="Axis Bank Alerts <alerts@axis.bank.in>",
+        subject="USD 12.74 spent on credit card no. XX7315",
+        received_at=datetime(2026, 10, 19, 6, 50, 8, tzinfo=timezone.utc),
+        body_text=body_text,
+    )
+    parsed = parser.parse(email)
+
+    assert len(parsed) == 1
+    tx = parsed[0]
+    assert tx.amount == Decimal("12.74")
+    assert tx.currency == "USD"
+    assert tx.extra["excludes_from_spending"] is True
+    assert tx.extra["needs_review"] is True
+    assert tx.extra["classification_signals"]["rule"] == "axis_foreign_currency_card_spend"
+
+
+def test_axis_foreign_currency_alert_uses_inr_equivalent_when_present() -> None:
+    parser = AxisBankParser()
+    body_text = """
+USD 12.74 spent on credit card no. XX7315|19-10-2026 Dear Jane Doe,
+Transaction Amount:
+USD 12.74
+Amount in INR:
+INR 1,257.40
+Merchant Name:
+OPENROUTER,
+Date & Time:
+19-10-2026, 06:50:08 IST
+Available Limit*:
+INR 1103269.04
+"""
+    email = EmailContext(
+        message_id="axis-cc-usd-2",
+        thread_id="t_cc_usd",
+        sender="Axis Bank Alerts <alerts@axis.bank.in>",
+        subject="USD 12.74 spent on credit card no. XX7315",
+        received_at=datetime(2026, 10, 19, 6, 50, 8, tzinfo=timezone.utc),
+        body_text=body_text,
+    )
+    parsed = parser.parse(email)
+
+    assert len(parsed) == 1
+    assert parsed[0].amount == Decimal("1257.40")
+    assert parsed[0].currency == "INR"
+    assert parsed[0].extra["excludes_from_spending"] is False
+
+
 def test_axis_bank_upi_email_parsing() -> None:
     parser = AxisBankParser()
     body_text = """
