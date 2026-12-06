@@ -162,16 +162,49 @@ export default function RecurringPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {bills.map(b => (
+                      {bills.map(b => {
+                        const isCardBill = b.bill_type === "CREDIT_CARD";
+                        return (
                         <tr key={b.id}>
-                          <td style={{ fontWeight: 600 }}>{b.name}</td>
+                          <td style={{ fontWeight: 600 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span>{b.name}</span>
+                              {isCardBill && (
+                                <span
+                                  className="badge"
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    padding: "1px 6px",
+                                    fontWeight: 600,
+                                    textTransform: "none",
+                                  }}
+                                >
+                                  {b.card_last4 ? `Card ••${b.card_last4}` : "Card Bill"}
+                                </span>
+                              )}
+                            </div>
+                            {isCardBill && (
+                              <div style={{ fontSize: "0.74rem", fontWeight: 400, color: "var(--ink-muted)", marginTop: 2 }}>
+                                {b.billing_cycle_label ? `Cycle ${b.billing_cycle_label}` : "Monthly cycle"}
+                                {b.cycle_spend != null && b.cycle_spend > 0
+                                  ? ` · Cycle spend ${formatMoney(b.cycle_spend)}`
+                                  : ""}
+                                {b.paid_in_period && b.paid_date
+                                  ? ` · Paid ${formatDate(b.paid_date)}`
+                                  : b.statement_payment_status === "UNPAID"
+                                    ? " · Unpaid due"
+                                    : ""}
+                              </div>
+                            )}
+                          </td>
                           <td style={{ textTransform: "capitalize", fontSize: "0.82rem", color: "var(--ink-muted)" }}>{b.frequency}</td>
                           <td className="num tx-amount debit">−{formatMoney(b.expected_amount)}</td>
-                          <td className="tx-date" style={{ color: b.due_date ? "var(--warn)" : "var(--ink-muted)", fontSize: "0.82rem" }}>
+                          <td className="tx-date" style={{ color: b.paid_in_period ? "var(--credit)" : b.due_date ? "var(--warn)" : "var(--ink-muted)", fontSize: "0.82rem" }}>
                             {b.due_date ? formatDate(b.due_date) : "—"}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

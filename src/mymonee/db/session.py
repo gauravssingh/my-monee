@@ -121,6 +121,28 @@ def get_session_factory(settings: Settings | None = None) -> sessionmaker[Sessio
 def _migrate_columns(engine: Engine) -> None:
     """Safe additive migrations for SQLite columns."""
     with engine.begin() as conn:
+        cursor = conn.exec_driver_sql("PRAGMA table_info(accounts)")
+        account_cols = {row[1] for row in cursor.fetchall()}
+        if account_cols:
+            if "billing_cycle_start_day" not in account_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE accounts ADD COLUMN billing_cycle_start_day INTEGER"
+                )
+            if "billing_cycle_end_day" not in account_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE accounts ADD COLUMN billing_cycle_end_day INTEGER"
+                )
+            if "statement_release_day" not in account_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE accounts ADD COLUMN statement_release_day INTEGER"
+                )
+            if "payment_due_day" not in account_cols:
+                conn.exec_driver_sql("ALTER TABLE accounts ADD COLUMN payment_due_day INTEGER")
+            if "last_payment_date" not in account_cols:
+                conn.exec_driver_sql("ALTER TABLE accounts ADD COLUMN last_payment_date DATETIME")
+            if "cash_role" not in account_cols:
+                conn.exec_driver_sql("ALTER TABLE accounts ADD COLUMN cash_role VARCHAR(32)")
+
         cursor = conn.exec_driver_sql("PRAGMA table_info(credit_card_statements)")
         cols = {row[1] for row in cursor.fetchall()}
         if cols:

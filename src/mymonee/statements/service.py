@@ -840,6 +840,11 @@ def extract_and_validate_statement(
         statement.validation_status = val_report.status
         statement.validation_details_json = val_report.details
 
+        if parsed_res.statement_type == "CREDIT_CARD" and statement.account_id:
+            from mymonee.services.credit_cards import sync_credit_card_core_records
+
+            sync_credit_card_core_records(session, account_ids={statement.account_id})
+
         _record_event(
             session,
             statement.id,

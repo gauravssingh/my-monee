@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import type { Bill, Subscription } from "../../api";
+import type { Bill, StatementReleaseSchedule, Subscription } from "../../api";
 import { formatMoney } from "../../format";
+import { getAccountBrandInfo } from "../../utils/accountDisplay";
 import { getCategoryIcon } from "../../utils/categoryIcons";
+import AccountBrandLogo from "../common/AccountBrandLogo";
 import MonthStrip from "../MonthStrip";
 
 interface RecurringCalendarCardProps {
   subscriptions: Subscription[];
   bills: Bill[];
+  statementReleases?: StatementReleaseSchedule[];
+  salaryReset?: { date: string; amount: number; daysRemaining: number } | null;
+  remainingPreSalaryDue?: number | null;
   currency: string;
   year: number;
   month: number; // 1-12
@@ -27,6 +32,8 @@ interface CalendarItem {
   daysUntil: number | null;
   isPaid: boolean;
   icon: string;
+  isCreditCard?: boolean;
+  billingStatus?: string | null;
 }
 
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
@@ -46,9 +53,31 @@ function parseDateParts(dateStr: string | null): { y: number; m: number; d: numb
   return { y, m, d, daysUntil };
 }
 
+function formatOrdinal(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+function getStatementDisplayDay(stmt: StatementReleaseSchedule): number {
+  return stmt.released_in_period && stmt.actual_day != null ? stmt.actual_day : stmt.expected_day;
+}
+
 export default function RecurringCalendarCard({
   subscriptions,
   bills,
+  statementReleases = [],
+  salaryReset = null,
+  remainingPreSalaryDue = null,
   currency,
   year,
   month,
@@ -57,6 +86,7 @@ export default function RecurringCalendarCard({
 }: RecurringCalendarCardProps) {
   const [paidOpen, setPaidOpen] = useState(false);
   const [upcomingOpen, setUpcomingOpen] = useState(true);
+  const [statementsOpen, setStatementsOpen] = useState(true);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
   useEffect(() => {
@@ -91,9 +121,12 @@ export default function RecurringCalendarCard({
     }
     for (const bill of bills) {
       if (bill.status === "cancelled" || bill.status === "paused" || bill.status === "ignored") continue;
+      const isCC = bill.bill_type === "CREDIT_CARD";
       const effectiveDate = bill.paid_in_period && bill.paid_date ? bill.paid_date : bill.due_date;
       const parsed = parseDateParts(effectiveDate);
-      const isPaid = Boolean(bill.paid_in_period) || bill.status === "paid" || (parsed ? parsed.daysUntil < 0 : false);
+      const isPaid = isCC
+        ? Boolean(bill.paid_in_period)
+        : Boolean(bill.paid_in_period) || bill.status === "paid" || (parsed ? parsed.daysUntil < 0 : false);
       out.push({
         id: `bill-${bill.id}`,
         name: bill.name,
@@ -105,11 +138,36 @@ export default function RecurringCalendarCard({
         itemYear: parsed ? parsed.y : null,
         daysUntil: parsed ? parsed.daysUntil : null,
         isPaid,
-        icon: getCategoryIcon(bill.name),
+        icon: isCC ? "💳" : getCategoryIcon(bill.name),
+        isCreditCard: isCC,
+        billingStatus: bill.billing_status ?? null,
       });
+
+      // If this month's CC payment was already made, still surface running spend for the next upcoming cycle release
+      if (isCC && isPaid && bill.cycle_spend != null && bill.cycle_spend > 0 && bill.account_id) {
+        const sr = statementReleases.find((s) => s.account_id === bill.account_id && !s.released_in_period);
+        if (sr) {
+          const srParsed = parseDateParts(sr.expected_date);
+          out.push({
+            id: `cc-cycle-${bill.account_id}`,
+            name: `${bill.name.replace(/\s+Bill$/i, "")} (Cycle)`,
+            amount: bill.cycle_spend,
+            frequency: "cycle spend",
+            dateStr: sr.expected_date,
+            dayOfMonth: srParsed ? srParsed.d : sr.expected_day,
+            itemMonth: srParsed ? srParsed.m : month,
+            itemYear: srParsed ? srParsed.y : year,
+            daysUntil: srParsed ? srParsed.daysUntil : null,
+            isPaid: false,
+            icon: "💳",
+            isCreditCard: true,
+            billingStatus: "accruing",
+          });
+        }
+      }
     }
     return out.sort((a, b) => (a.daysUntil ?? 999) - (b.daysUntil ?? 999));
-  }, [subscriptions, bills]);
+  }, [subscriptions, bills, statementReleases, month, year]);
 
   const dayItemsMap = useMemo(() => {
     const map = new Map<number, CalendarItem[]>();
@@ -127,6 +185,25 @@ export default function RecurringCalendarCard({
     }
     return map;
   }, [items, year, month]);
+
+  const dayStatementsMap = useMemo(() => {
+    const map = new Map<number, StatementReleaseSchedule[]>();
+    for (const sr of statementReleases) {
+      const day = getStatementDisplayDay(sr);
+      if (!day) continue;
+      const arr = map.get(day) || [];
+      arr.push(sr);
+      map.set(day, arr);
+    }
+    return map;
+  }, [statementReleases]);
+
+  const salaryResetDay = useMemo(() => {
+    if (!salaryReset?.date) return null;
+    const parsed = parseDateParts(salaryReset.date);
+    if (!parsed || parsed.y !== year || parsed.m !== month) return null;
+    return parsed.d;
+  }, [salaryReset, year, month]);
 
   const calendarCells = useMemo(() => {
     const firstDayWeekday = new Date(year, month - 1, 1).getDay();
@@ -160,42 +237,99 @@ export default function RecurringCalendarCard({
   const paidTotal = paidItems.reduce((s, i) => s + i.amount, 0);
   const upcomingTotal = upcomingItems.reduce((s, i) => s + i.amount, 0);
 
-  const selectedDayNote = useMemo(() => {
+  const selectedDayNotes = useMemo(() => {
     const monthLabel = MONTH_SHORT[month - 1] || "";
+    const notes: Array<{ accent: "paid" | "due" | "statement" | "salary" | "neutral"; prefix: string; text: string }> = [];
+
     if (selectedDay != null) {
       const matches = dayItemsMap.get(selectedDay) || [];
+      const stmtMatches = dayStatementsMap.get(selectedDay) || [];
+      const isSalaryDay = salaryResetDay != null && selectedDay === salaryResetDay && salaryReset != null;
+
+      if (isSalaryDay && salaryReset) {
+        notes.push({
+          accent: "salary",
+          prefix: `${selectedDay} ${monthLabel} (Salary):`,
+          text: `Expected reset ~${formatMoney(salaryReset.amount, currency)}`,
+        });
+      }
+
       if (matches.length > 0) {
         const first = matches[0];
         const statusTag = first.isPaid ? "Paid" : "Due";
-        return {
+        notes.push({
           accent: first.isPaid ? "paid" : "due",
           prefix: `${selectedDay} ${monthLabel} (${statusTag}):`,
           text: matches.map((m) => `${m.name} (${formatMoney(m.amount, currency)})`).join(" · "),
-        };
+        });
       }
-      return {
-        accent: "neutral",
-        prefix: `${selectedDay} ${monthLabel}:`,
-        text: "No recurring payments",
-      };
+
+      if (stmtMatches.length > 0) {
+        const allReleased = stmtMatches.every((s) => s.released_in_period);
+        const label = allReleased ? "Released" : "Stmt";
+        notes.push({
+          accent: "statement",
+          prefix: `${selectedDay} ${monthLabel} (${label}):`,
+          text: stmtMatches
+            .map((s) => {
+              const shortName = s.account_name.replace(/\s+Credit\s+Card$/i, "").trim();
+              const cardTag = s.card_last4 ? `••${s.card_last4}` : "";
+              const base = `${shortName}${cardTag ? ` ${cardTag}` : ""}`;
+              if (s.released_in_period && s.total_due != null) {
+                return `${base} (${formatMoney(s.total_due, currency)} due)`;
+              }
+              if (!s.released_in_period && s.typical_email_day && s.typical_email_day !== s.typical_day) {
+                return `${base} (email ~${formatOrdinal(s.typical_email_day)})`;
+              }
+              return base;
+            })
+            .join(" · "),
+        });
+      }
+
+      if (notes.length > 0) return notes;
+
+      return [
+        {
+          accent: "neutral" as const,
+          prefix: `${selectedDay} ${monthLabel}:`,
+          text: "No recurring payments or statements",
+        },
+      ];
     }
+
     const nextBill = allUpcomingItems[0];
     if (nextBill && nextBill.dayOfMonth != null) {
-      return {
+      notes.push({
         accent: "due",
         prefix: `${nextBill.dayOfMonth} ${nextBill.itemMonth ? MONTH_SHORT[nextBill.itemMonth - 1] : monthLabel}:`,
         text: `${nextBill.name} (${formatMoney(nextBill.amount, currency)})`,
-      };
+      });
+      return notes;
     }
+
     if (paidItems.length > 0) {
-      return {
+      notes.push({
         accent: "paid",
         prefix: `${monthLabel}:`,
         text: `${paidItems.length} paid (${formatMoney(paidTotal, currency)})`,
-      };
+      });
+      return notes;
     }
-    return null;
-  }, [selectedDay, month, dayItemsMap, allUpcomingItems, paidItems.length, paidTotal, currency]);
+
+    if (statementReleases.length > 0) {
+      const nextStmt = statementReleases.find((s) => !s.released_in_period) || statementReleases[0];
+      const day = getStatementDisplayDay(nextStmt);
+      notes.push({
+        accent: "statement",
+        prefix: `${day} ${monthLabel} (${nextStmt.released_in_period ? "Released" : "Statement"}):`,
+        text: nextStmt.account_name,
+      });
+      return notes;
+    }
+
+    return notes;
+  }, [selectedDay, month, dayItemsMap, dayStatementsMap, salaryResetDay, salaryReset, allUpcomingItems, paidItems.length, paidTotal, statementReleases, currency]);
 
   return (
     <aside className="recurring-bento-card" aria-label="Recurring Payments">
@@ -236,8 +370,24 @@ export default function RecurringCalendarCard({
           {calendarCells.map((cell, idx) => {
             const isToday = cell.inMonth && year === todayYear && month === todayMonth && cell.day === todayDate;
             const dayMatches = cell.inMonth ? dayItemsMap.get(cell.day) || [] : [];
+            const dayStatements = cell.inMonth ? dayStatementsMap.get(cell.day) || [] : [];
             const hasItem = dayMatches.length > 0;
+            const hasStatement = dayStatements.length > 0;
+            const hasSalaryReset = cell.inMonth && salaryResetDay === cell.day;
             const isSelected = cell.inMonth && selectedDay === cell.day;
+
+            const tooltipParts: string[] = [];
+            if (hasSalaryReset && salaryReset) {
+              tooltipParts.push(`Expected salary reset (~${formatMoney(salaryReset.amount, currency)})`);
+            }
+            for (const m of dayMatches) {
+              tooltipParts.push(`${m.name} (${formatMoney(m.amount, currency)})`);
+            }
+            for (const s of dayStatements) {
+              tooltipParts.push(
+                `${s.account_name} statement ${s.released_in_period ? "released" : `usually ${formatOrdinal(s.typical_day)}`}`
+              );
+            }
 
             return (
               <button
@@ -247,30 +397,78 @@ export default function RecurringCalendarCard({
                 onClick={() => {
                   setSelectedDay((prev) => (prev === cell.day ? null : cell.day));
                 }}
-                title={hasItem ? dayMatches.map((m) => `${m.name} (${formatMoney(m.amount, currency)})`).join(", ") : undefined}
+                title={tooltipParts.length > 0 ? tooltipParts.join(" • ") : undefined}
                 className={[
                   "recurring-cal-day",
                   !cell.inMonth ? "outside" : "",
                   isToday ? "today" : "",
                   hasItem ? "has-item" : "",
+                  hasStatement ? "has-statement" : "",
+                  hasSalaryReset ? "has-salary" : "",
                   isSelected ? "selected" : "",
                 ]
                   .filter(Boolean)
                   .join(" ")}
               >
                 <span>{cell.day}</span>
-                {hasItem && <span className="recurring-cal-dot" />}
+                {(hasItem || hasStatement || hasSalaryReset) && (
+                  <span className="recurring-cal-dots" aria-hidden="true">
+                    {hasItem && <span className="recurring-cal-dot" />}
+                    {hasStatement && <span className="recurring-cal-dot statement" />}
+                    {hasSalaryReset && <span className="recurring-cal-dot salary" />}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
 
-        {selectedDayNote && (
+        {(statementReleases.length > 0 || salaryResetDay != null) && (
+          <div className="recurring-cal-legend" aria-label="Calendar legend">
+            <span className="recurring-cal-legend-item">
+              <span className="recurring-cal-dot" />
+              <span>Recurring</span>
+            </span>
+            {statementReleases.length > 0 && (
+              <span className="recurring-cal-legend-item">
+                <span className="recurring-cal-dot statement" />
+                <span>Statement</span>
+              </span>
+            )}
+            {salaryResetDay != null && (
+              <span className="recurring-cal-legend-item">
+                <span className="recurring-cal-dot salary" />
+                <span>Salary reset</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {salaryReset && (
+          <div className="recurring-cal-reset-bar">
+            <span>
+              Next salary:{" "}
+              <strong>
+                {parseDateParts(salaryReset.date)?.d ?? ""} {MONTH_SHORT[(parseDateParts(salaryReset.date)?.m ?? month) - 1]}
+              </strong>{" "}
+              (~{formatMoney(salaryReset.amount, currency)})
+            </span>
+            {remainingPreSalaryDue != null && (
+              <span>
+                Due left: <strong>{formatMoney(remainingPreSalaryDue, currency)}</strong>
+              </span>
+            )}
+          </div>
+        )}
+
+        {selectedDayNotes.length > 0 && (
           <div className="recurring-cal-note">
-            <span className={`recurring-cal-note-prefix ${selectedDayNote.accent}`}>
-              {selectedDayNote.prefix}
-            </span>{" "}
-            <span>{selectedDayNote.text}</span>
+            {selectedDayNotes.map((note, idx) => (
+              <div key={`${note.accent}-${idx}`} className="recurring-cal-note-line">
+                <span className={`recurring-cal-note-prefix ${note.accent}`}>{note.prefix}</span>{" "}
+                <span>{note.text}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -349,16 +547,28 @@ export default function RecurringCalendarCard({
                 </Link>
               </div>
             ) : (
-              upcomingItems.slice(0, 4).map((item) => {
-                const isUrgent = item.daysUntil != null && item.daysUntil >= 0 && item.daysUntil <= 7;
-                const dueText =
-                  item.daysUntil == null
+              upcomingItems.slice(0, 8).map((item) => {
+                const isAccruing = item.billingStatus === "accruing";
+                const isUrgent = !isAccruing && item.daysUntil != null && item.daysUntil >= 0 && item.daysUntil <= 7;
+                const dueText = isAccruing
+                  ? item.daysUntil == null
+                    ? "Cycle spend"
+                    : item.daysUntil === 0
+                      ? "Closes today"
+                      : item.daysUntil === 1
+                        ? "Closes tomorrow"
+                        : item.daysUntil > 0
+                          ? `Cycle in ${item.daysUntil}d`
+                          : "Cycle spend"
+                  : item.daysUntil == null
                     ? "Scheduled"
                     : item.daysUntil === 0
                       ? "Due today"
                       : item.daysUntil === 1
                         ? "Due tomorrow"
-                        : `Due in ${item.daysUntil} days`;
+                        : item.daysUntil > 0
+                          ? `Due in ${item.daysUntil} days`
+                          : "Due";
                 const monthBadge = item.itemMonth ? MONTH_SHORT[item.itemMonth - 1]?.toUpperCase() : MONTH_SHORT[month - 1]?.toUpperCase();
 
                 return (
@@ -380,9 +590,9 @@ export default function RecurringCalendarCard({
                       )}
                     </div>
                     <div className="recurring-item-bottom">
-                      <span className={`recurring-due-pill ${isUrgent ? "urgent" : ""}`}>{dueText}</span>
+                      <span className={`recurring-due-pill ${isUrgent ? "urgent" : isAccruing ? "statement" : ""}`}>{dueText}</span>
                       <span className="recurring-item-amount">
-                        {formatMoney(item.amount, currency)} · {item.frequency}
+                        {formatMoney(item.amount, currency)} · {isAccruing ? "cycle" : item.frequency}
                       </span>
                     </div>
                   </Link>
@@ -390,6 +600,74 @@ export default function RecurringCalendarCard({
               })
             )}
           </div>
+        )}
+
+        {statementReleases.length > 0 && (
+          <>
+            <button
+              type="button"
+              className="recurring-group-toggle"
+              style={{ borderBottom: statementsOpen ? "none" : "1px solid var(--border)" }}
+              onClick={() => setStatementsOpen((v) => !v)}
+            >
+              <span className="recurring-group-toggle-left">
+                <span>{statementsOpen ? "▾" : "▸"}</span>
+                <span>Card Statements ({statementReleases.length})</span>
+              </span>
+              <span style={{ fontSize: "0.72rem", color: "var(--ink-muted)", fontWeight: 600, whiteSpace: "nowrap" }}>
+                Monthly
+              </span>
+            </button>
+
+            {statementsOpen && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {statementReleases.map((stmt) => {
+                  const displayDay = getStatementDisplayDay(stmt);
+                  const monthBadge = MONTH_SHORT[month - 1]?.toUpperCase() || "";
+                  const brandInfo = getAccountBrandInfo(stmt.account_name, "CREDIT_CARD", stmt.card_last4);
+                  const isDayHighlighted = selectedDay != null && displayDay === selectedDay;
+                  const statusLabel = stmt.released_in_period
+                    ? "Released"
+                    : stmt.typical_email_day && stmt.typical_email_day !== stmt.typical_day
+                      ? `~${formatOrdinal(stmt.typical_day)} (email ~${formatOrdinal(stmt.typical_email_day)})`
+                      : `Usually ${formatOrdinal(stmt.typical_day)}`;
+
+                  return (
+                    <Link
+                      key={stmt.account_id}
+                      to="/statements"
+                      className={`recurring-item-card ${isDayHighlighted ? "highlighted" : ""}`}
+                    >
+                      <div className="recurring-item-top">
+                        <div className="recurring-item-name-wrap">
+                          <AccountBrandLogo brand={brandInfo.brand} size={28} />
+                          <span className="recurring-item-name">{stmt.account_name}</span>
+                        </div>
+                        <div className="recurring-date-badge statement">
+                          <strong>{displayDay}</strong>
+                          <span>{monthBadge}</span>
+                        </div>
+                      </div>
+                      <div className="recurring-item-bottom">
+                        <span className={`recurring-due-pill ${stmt.released_in_period ? "released" : "statement"}`}>
+                          {statusLabel}
+                        </span>
+                        <span className="recurring-item-amount">
+                          {stmt.released_in_period && stmt.total_due != null
+                            ? `${formatMoney(stmt.total_due, currency)} due`
+                            : stmt.card_last4
+                              ? `••${stmt.card_last4}`
+                              : stmt.statement_count > 0
+                                ? `${stmt.statement_count} stmts`
+                                : "Configured"}
+                        </span>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
     </aside>

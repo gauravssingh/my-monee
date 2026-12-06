@@ -16,6 +16,10 @@ from mymonee.db.models import (
     Transaction,
     TransactionRecurringLink,
 )
+from mymonee.services.credit_cards import (
+    compute_credit_card_recurring_bills,
+    compute_statement_release_schedules,
+)
 
 
 class SubscriptionCreate(BaseModel):
@@ -298,9 +302,22 @@ def list_recurring(
             }
         )
 
+    existing_bill_names = {b.name for b, _ in bills}
+    cc_bill_items = compute_credit_card_recurring_bills(
+        session,
+        target_year,
+        target_month,
+        existing_bill_names=existing_bill_names,
+    )
+    bill_items.extend(cc_bill_items)
+    bill_items.sort(key=lambda b: (b["expected_day"] or 99, b["name"].lower()))
+
+    statement_releases = compute_statement_release_schedules(session, target_year, target_month)
+
     return {
         "subscriptions": sub_items,
         "bills": bill_items,
+        "statement_releases": statement_releases,
         "detected": [],
     }
 

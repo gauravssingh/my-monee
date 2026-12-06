@@ -13,11 +13,23 @@ export interface Account {
   credit_limit?: number;
   opening_balance?: number;
   status?: string;
+  cash_role?: "operating" | "savings" | null;
+  resolved_cash_role?: "operating" | "savings" | null;
   statement_due?: number | null;
   statement_date?: string | null;
   statement_payment_status?: "PAID" | "PARTIAL" | "UNPAID" | "NO_DUE" | string | null;
   statement_paid_amount?: number | null;
   unbilled_spend?: number | null;
+  cycle_spend?: number | null;
+  cycle_start?: string | null;
+  cycle_end?: string | null;
+  cycle_tx_count?: number | null;
+  cycle_configured?: boolean;
+  billing_cycle_start_day?: number | null;
+  billing_cycle_end_day?: number | null;
+  statement_release_day?: number | null;
+  payment_due_day?: number | null;
+  last_payment_date?: string | null;
 };
 
 export type AccountsResponse = {
@@ -241,6 +253,18 @@ export type Subscription = {
   paid_date?: string | null;
   paid_amount?: number | null;
   last_paid_date?: string | null;
+  bill_type?: string;
+  account_id?: string | null;
+  card_last4?: string | null;
+  cycle_spend?: number | null;
+  cycle_tx_count?: number | null;
+  cycle_start?: string | null;
+  cycle_end?: string | null;
+  cycle_configured?: boolean;
+  billing_cycle_label?: string | null;
+  statement_due?: number | null;
+  statement_payment_status?: string | null;
+  billing_status?: "paid" | "due" | "accruing" | string | null;
 };
 
 export type Bill = {
@@ -255,6 +279,143 @@ export type Bill = {
   paid_date?: string | null;
   paid_amount?: number | null;
   last_paid_date?: string | null;
+  bill_type?: string;
+  account_id?: string | null;
+  card_last4?: string | null;
+  cycle_spend?: number | null;
+  cycle_tx_count?: number | null;
+  cycle_start?: string | null;
+  cycle_end?: string | null;
+  cycle_configured?: boolean;
+  billing_cycle_label?: string | null;
+  statement_due?: number | null;
+  statement_payment_status?: string | null;
+  billing_status?: "paid" | "due" | "accruing" | string | null;
+};
+
+export type CashflowAccountItem = {
+  id: string;
+  name: string;
+  account_type: string;
+  balance: number;
+  currency: string;
+  account_number_masked?: string | null;
+  cash_role?: "operating" | "savings" | null;
+  resolved_cash_role?: "operating" | "savings" | null;
+};
+
+export type CashflowUpcomingFixedBill = {
+  id: string;
+  name: string;
+  kind: "subscription" | "bill" | string;
+  amount: number;
+  expected_day?: number | null;
+  due_date: string;
+  paid_via_cc: boolean;
+  via_account_name?: string | null;
+};
+
+export type CashflowCardRoute = {
+  account_id: string;
+  account_name: string;
+  card_last4?: string | null;
+  cycle_known: boolean;
+  timing_uncertain: boolean;
+  billing_cycle_label?: string | null;
+  billing_cycle_start_day?: number | null;
+  billing_cycle_end_day?: number | null;
+  statement_release_day?: number | null;
+  payment_due_day?: number | null;
+  observed_pay_lag_days?: number | null;
+  current_balance: number;
+  cycle_spend: number;
+  unpaid_statement_due: number;
+  expected_cash_amount: number;
+  current_bill_already_paid: boolean;
+  next_release_date?: string | null;
+  habit_pay_date?: string | null;
+  formal_due_date?: string | null;
+  default_hits_pre_salary: boolean;
+  formal_due_hits_pre_salary: boolean;
+  habit_differs_from_due: boolean;
+};
+
+export type CashflowAuditNote = {
+  id: string;
+  transaction_id: string;
+  date: string;
+  amount: number;
+  balance_impact: number;
+  title: string;
+  detail: string;
+};
+
+export type CashflowRunway = {
+  period: { year: number; month: number };
+  as_of: string;
+  currency: string;
+  salary_cycle: {
+    inflow_date: string;
+    cycle_start: string;
+    next_salary_date: string;
+    days_remaining: number;
+    current_period_salary: number;
+    expected_next_salary: number;
+  };
+  balances: {
+    operating_cash: number;
+    savings_reserve: number;
+    combined_bank_cash: number;
+    operating_accounts: CashflowAccountItem[];
+    savings_accounts: CashflowAccountItem[];
+    other_asset_accounts: CashflowAccountItem[];
+  };
+  commitments: {
+    paid_in_cycle: number;
+    remaining_fixed_due: number;
+    pre_salary_cc_due: number;
+    remaining_pre_salary_due: number;
+    post_salary_cc_carryover: number;
+    next_month_fixed_baseline: number;
+    upcoming_fixed_bills: CashflowUpcomingFixedBill[];
+  };
+  runway: {
+    cash_only_safe: number;
+    carryover_holdback: number;
+    carryover_safe: number;
+    daily_safe_carryover: number;
+    daily_safe_cashonly: number;
+    next_cycle_margin: number;
+    two_month_pool: number;
+    two_month_obligations: number;
+    free_two_months: number;
+    horizon_days: number;
+  };
+  card_routes: CashflowCardRoute[];
+  audit_notes: CashflowAuditNote[];
+};
+
+export type StatementReleaseSchedule = {
+  account_id: string;
+  account_name: string;
+  issuer: string;
+  card_last4?: string | null;
+  typical_day: number;
+  typical_email_day?: number | null;
+  expected_day: number;
+  expected_date: string;
+  statement_count: number;
+  released_in_period: boolean;
+  statement_id?: string | null;
+  actual_date?: string | null;
+  actual_day?: number | null;
+  email_received_date?: string | null;
+  total_due?: number | null;
+  last_statement_date?: string | null;
+  billing_cycle_start_day?: number | null;
+  billing_cycle_end_day?: number | null;
+  payment_due_day?: number | null;
+  last_payment_date?: string | null;
 };
 
 export interface AISuggestion {
@@ -687,6 +848,13 @@ export const api = {
     const suffix = qs.toString() ? `?${qs}` : "";
     return request<Overview>(`/api/overview${suffix}`);
   },
+  cashflowRunway: (year?: number, month?: number) => {
+    const qs = new URLSearchParams();
+    if (year != null) qs.set("year", String(year));
+    if (month != null) qs.set("month", String(month));
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return request<CashflowRunway>(`/api/overview/cashflow-runway${suffix}`);
+  },
   byCategory: (year?: number, month?: number) => {
     let url = "/api/overview/by-category";
     if (year != null && month != null) url += `?year=${year}&month=${month}`;
@@ -967,9 +1135,31 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
+  updateAccountCashRole: (id: string, cash_role: "operating" | "savings" | null) =>
+    request<{
+      id: string;
+      cash_role: "operating" | "savings" | null;
+      resolved_cash_role: "operating" | "savings" | null;
+    }>(`/api/accounts/${id}/cash-role`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cash_role }),
+    }),
   deleteAccount: (id: string) =>
     request<{ deleted: boolean }>(`/api/accounts/${id}`, {
       method: "DELETE",
+    }),
+  reconcileCreditCards: () =>
+    request<{
+      classified_payments_count: number;
+      statements_evaluated: number;
+      statements_paid: number;
+      statements_partial: number;
+      statements_unpaid: number;
+      core_records_updated: number;
+      total_liabilities: number;
+    }>("/api/accounts/credit-cards/reconcile", {
+      method: "POST",
     }),
   getMerchants: () => request<{ items: Merchant[] }>("/api/merchants"),
   mergeMerchants: (merchant_ids: string[], canonical_name: string) =>
@@ -983,7 +1173,12 @@ export const api = {
     if (year != null) qs.set("year", String(year));
     if (month != null) qs.set("month", String(month));
     const suffix = qs.toString() ? `?${qs}` : "";
-    return request<{ subscriptions: Subscription[]; bills: Bill[]; detected: any[] }>(`/api/recurring${suffix}`);
+    return request<{
+      subscriptions: Subscription[];
+      bills: Bill[];
+      statement_releases?: StatementReleaseSchedule[];
+      detected: any[];
+    }>(`/api/recurring${suffix}`);
   },
   createSubscription: (data: Partial<Subscription> & { transaction_id?: string }) =>
     request<{ id: string; subscription_id: string }>("/api/recurring/subscriptions", {

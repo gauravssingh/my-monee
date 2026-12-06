@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import calendar
 import re
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -26,7 +28,9 @@ from mymonee.db.models import (
 )
 from mymonee.domain.enums import LinkKind, TransactionType
 
-_CARD_DIGITS_RE = re.compile(r"(?:xx|\*{2,}|ending\s*(?:in)?|card\s*(?:no\.?|#)?)\s*(\d{4})\b", re.IGNORECASE)
+_CARD_DIGITS_RE = re.compile(
+    r"(?:xx|\*{2,}|ending\s*(?:in)?|card\s*(?:no\.?|#)?)\s*(\d{4})\b", re.IGNORECASE
+)
 _BANK_CC_PAYMENT_RE = re.compile(
     r"(?:credit\s*card\s*payment|creditcard\s*payment|cc[- ]?payment|ccbill|billdesk|"
     r"\bscapia\b|\bthe\s+federal\s+bank\b|\bfederal\s+bank\b|\bcred(?:\s+app|\s+club)?\b)",
@@ -90,7 +94,8 @@ class StatementDueRecord:
             for cred in self.matched_credits:
                 has_pair = any(
                     abs(cred.amount - deb.amount) <= Decimal("1.00")
-                    and abs((_as_utc(cred.transaction_date) - _as_utc(deb.transaction_date)).days) <= 4
+                    and abs((_as_utc(cred.transaction_date) - _as_utc(deb.transaction_date)).days)
+                    <= 4
                     for deb in self.matched_debits
                 )
                 if not has_pair:
@@ -136,7 +141,9 @@ class CCReconciliationResult:
     bank_payments_by_card: dict[str, list[tuple[str, datetime, Decimal, str | None, str]]]
 
 
-def _resolve_cc_accounts(session: Session) -> tuple[dict[str, Account], dict[str, Account], dict[str, str]]:
+def _resolve_cc_accounts(
+    session: Session,
+) -> tuple[dict[str, Account], dict[str, Account], dict[str, str]]:
     """Return (cc_by_id, cc_by_last4, secondary_to_primary_card_id)."""
     all_accounts = session.scalars(select(Account)).all()
     cc_by_id: dict[str, Account] = {}
@@ -405,17 +412,16 @@ def _match_statement_history_payments(
         card_acc = cc_by_id[stmt.account_id]
         bill_lines = stmt.next_statement_payment_lines
         pay_refs = {
-            str(b["reference_number"]).upper(): b
-            for b in bill_lines
-            if b.get("reference_number")
+            str(b["reference_number"]).upper(): b for b in bill_lines if b.get("reference_number")
         }
 
         expected_targets: list[tuple[Decimal, str]] = [(stmt.due_amount, "bank_statement_due")]
-        if (
-            stmt.next_statement_payments is not None
-            and abs(stmt.next_statement_payments - stmt.due_amount) > Decimal("1.00")
-        ):
-            expected_targets.append((stmt.next_statement_payments, "bank_statement_reported_payment"))
+        if stmt.next_statement_payments is not None and abs(
+            stmt.next_statement_payments - stmt.due_amount
+        ) > Decimal("1.00"):
+            expected_targets.append(
+                (stmt.next_statement_payments, "bank_statement_reported_payment")
+            )
 
         matched_bank = False
         for stx, bstmt in candidate_bank_debits:
@@ -438,7 +444,9 @@ def _match_statement_history_payments(
             ):
                 continue
 
-            raw_amt = Decimal(str(stx.debit_amount if (stx.debit_amount and stx.debit_amount > 0) else stx.amount))
+            raw_amt = Decimal(
+                str(stx.debit_amount if (stx.debit_amount and stx.debit_amount > 0) else stx.amount)
+            )
             match_reason: str | None = None
             matched_ref: str | None = None
             effective_amt = raw_amt
@@ -527,7 +535,10 @@ def _match_statement_history_payments(
                             reference_number=bl.get("reference_number"),
                         )
                     )
-            elif stmt.next_statement_payments is not None and stmt.next_statement_payments > Decimal(0):
+            elif (
+                stmt.next_statement_payments is not None
+                and stmt.next_statement_payments > Decimal(0)
+            ):
                 stmt.matched_credits.append(
                     MatchedCCPayment(
                         transaction_id=f"summary:{stmt.statement_id}",
@@ -563,17 +574,13 @@ def reconcile_credit_card_payments(
 ) -> CCReconciliationResult:
     """Classify credit card bill payment transactions and match them against statement due amounts."""
     cc_by_id, cc_by_last4, secondary_to_primary = _resolve_cc_accounts(session)
-    statements = _load_statement_due_records(
-        session, cc_by_id, cc_by_last4, secondary_to_primary
-    )
+    statements = _load_statement_due_records(session, cc_by_id, cc_by_last4, secondary_to_primary)
     statements_by_id = {s.statement_id: s for s in statements}
     statements_by_account: dict[str, list[StatementDueRecord]] = {}
     for s in statements:
         statements_by_account.setdefault(s.account_id, []).append(s)
 
-    cc_subcat = session.scalar(
-        select(Subcategory).where(Subcategory.slug == "credit-card-payment")
-    )
+    cc_subcat = session.scalar(select(Subcategory).where(Subcategory.slug == "credit-card-payment"))
     cc_subcat_id = cc_subcat.id if cc_subcat else None
 
     # Map financial_event_id -> source account(s)
@@ -616,10 +623,9 @@ def reconcile_credit_card_payments(
             continue
         card_acc = cc_by_id[stmt.account_id]
         expected_amounts: list[tuple[Decimal, str]] = [(stmt.due_amount, "exact_statement_due")]
-        if (
-            stmt.next_statement_payments is not None
-            and abs(stmt.next_statement_payments - stmt.due_amount) > Decimal("1.00")
-        ):
+        if stmt.next_statement_payments is not None and abs(
+            stmt.next_statement_payments - stmt.due_amount
+        ) > Decimal("1.00"):
             expected_amounts.append((stmt.next_statement_payments, "statement_reported_payment"))
 
         for tx in candidate_txs:
@@ -661,7 +667,11 @@ def reconcile_credit_card_payments(
             for target_amt, reason in expected_amounts:
                 if abs(tx_amt - target_amt) <= Decimal("1.00"):
                     # Avoid false positives on small unrelated debits with no CC payment signal
-                    if not has_signal and tx.transaction_type != "transfer" and target_amt < Decimal(1000):
+                    if (
+                        not has_signal
+                        and tx.transaction_type != "transfer"
+                        and target_amt < Decimal(1000)
+                    ):
                         continue
                     matched_reason = reason
                     break
@@ -878,3 +888,786 @@ def reconcile_credit_card_payments(
         classified_transactions=classified_transactions,
         bank_payments_by_card=bank_payments_by_card,
     )
+
+
+def _typical_day_of_month(dates: list[datetime]) -> int:
+    """Return the modal day-of-month across chronological dates, breaking ties by most recent."""
+    counts = Counter(dt.day for dt in dates)
+    best_count = max(counts.values())
+    # dates are sorted newest-first, so first occurrence of a tied day is most recent
+    for dt in dates:
+        if counts[dt.day] == best_count:
+            return dt.day
+    return dates[0].day
+
+
+def _collect_cc_statements_by_card(
+    session: Session,
+    cc_by_id: dict[str, Account],
+    cc_by_last4: dict[str, Account],
+    secondary_to_primary: dict[str, str],
+) -> tuple[
+    dict[str, dict[tuple[int, int], tuple[CreditCardStatement, datetime, str | None]]],
+    dict[str, StatementSummary],
+]:
+    """Group non-excluded CREDIT_CARD statements by primary card account_id and (year, month)."""
+    stmts = session.scalars(
+        select(CreditCardStatement).where(
+            CreditCardStatement.statement_type == "CREDIT_CARD",
+            CreditCardStatement.status.notin_(["INVALID_PDF", "NOT_A_STATEMENT"]),
+        )
+    ).all()
+    if not stmts:
+        return {}, {}
+
+    stmt_ids = [s.id for s in stmts]
+    stmt_accounts_map: dict[str, list[StatementAccount]] = {}
+    for sa in session.scalars(
+        select(StatementAccount).where(StatementAccount.statement_id.in_(stmt_ids))
+    ).all():
+        stmt_accounts_map.setdefault(sa.statement_id, []).append(sa)
+
+    summaries: dict[str, StatementSummary] = {
+        sm.statement_id: sm
+        for sm in session.scalars(
+            select(StatementSummary).where(StatementSummary.statement_id.in_(stmt_ids))
+        ).all()
+    }
+
+    by_card_month: dict[
+        str, dict[tuple[int, int], tuple[CreditCardStatement, datetime, str | None]]
+    ] = {}
+    for stmt in stmts:
+        acc_id, card4 = _resolve_statement_card_account(
+            stmt,
+            stmt_accounts_map.get(stmt.id, []),
+            cc_by_id,
+            cc_by_last4,
+            secondary_to_primary,
+        )
+        if not acc_id:
+            continue
+        acc = cc_by_id.get(acc_id)
+        if not acc or (acc.status or "active") == "closed":
+            continue
+        anchor_dt = stmt.statement_date or stmt.statement_period_end or stmt.email_received_at
+        if anchor_dt is None:
+            continue
+        anchor_utc = _as_utc(anchor_dt)
+        ym = (anchor_utc.year, anchor_utc.month)
+        card_months = by_card_month.setdefault(acc_id, {})
+        existing = card_months.get(ym)
+        if existing is None or (existing[0].status != "VALIDATED" and stmt.status == "VALIDATED"):
+            card_months[ym] = (stmt, anchor_utc, card4)
+
+    return by_card_month, summaries
+
+
+def sync_credit_card_core_records(
+    session: Session,
+    *,
+    account_ids: set[str] | None = None,
+    overwrite: bool = False,
+    recon: CCReconciliationResult | None = None,
+) -> int:
+    """Populate credit card core cycle/release/last-payment fields on Account rows from statements & payments."""
+    cc_by_id, cc_by_last4, secondary_to_primary = _resolve_cc_accounts(session)
+    if not cc_by_id:
+        return 0
+
+    by_card_month, _ = _collect_cc_statements_by_card(
+        session, cc_by_id, cc_by_last4, secondary_to_primary
+    )
+    if recon is None:
+        recon = reconcile_credit_card_payments(session, apply_classification=False)
+
+    cc_subcat = session.scalar(select(Subcategory).where(Subcategory.slug == "credit-card-payment"))
+    cc_subcat_id = cc_subcat.id if cc_subcat else None
+
+    primary_to_secondaries: dict[str, list[str]] = {}
+    for sec_id, prim_id in secondary_to_primary.items():
+        primary_to_secondaries.setdefault(prim_id, []).append(sec_id)
+
+    # Also check direct credit card payment transactions posted to each card
+    card_credit_dates: dict[str, list[datetime]] = {}
+    credit_rows = session.execute(
+        select(Posting.account_id, Transaction)
+        .join(Transaction, Transaction.financial_event_id == Posting.event_id)
+        .where(
+            Posting.account_id.in_(list(cc_by_id.keys())),
+            Posting.direction == "credit",
+            Transaction.direction == "credit",
+            Transaction.transaction_type.notin_(["not_a_transaction", "declined"]),
+            Transaction.is_duplicate.is_(False),
+        )
+    ).all()
+    for p_acc_id, tx in credit_rows:
+        if (
+            tx.transaction_type == "transfer"
+            or (cc_subcat_id and tx.subcategory_id == cc_subcat_id)
+            or _is_cc_payment_signal(tx, cc_subcat_id)
+        ):
+            prim_id = secondary_to_primary.get(p_acc_id, p_acc_id)
+            card_credit_dates.setdefault(prim_id, []).append(_as_utc(tx.transaction_date))
+
+    updated_count = 0
+    for acc_id, acc in cc_by_id.items():
+        if acc_id in secondary_to_primary:
+            continue
+        if (acc.status or "active") == "closed":
+            continue
+        if account_ids is not None and acc_id not in account_ids:
+            continue
+
+        changed = False
+        month_map = by_card_month.get(acc_id, {})
+        records = sorted(month_map.values(), key=lambda item: item[1], reverse=True)
+
+        if records:
+            start_dates = sorted(
+                [
+                    _as_utc(s.statement_period_start)
+                    for s, _, _ in records
+                    if s.statement_period_start
+                ],
+                reverse=True,
+            )
+            end_dates = sorted(
+                [_as_utc(s.statement_period_end) for s, _, _ in records if s.statement_period_end],
+                reverse=True,
+            )
+            release_dates = [dt for _, dt, _ in records]
+            due_dates = sorted(
+                [_as_utc(s.payment_due_date) for s, _, _ in records if s.payment_due_date],
+                reverse=True,
+            )
+
+            inferred_start = _typical_day_of_month(start_dates) if start_dates else None
+            inferred_end = _typical_day_of_month(end_dates) if end_dates else None
+            inferred_release = _typical_day_of_month(release_dates) if release_dates else None
+            inferred_due = _typical_day_of_month(due_dates) if due_dates else None
+
+            for field_name, val in (
+                ("billing_cycle_start_day", inferred_start),
+                ("billing_cycle_end_day", inferred_end),
+                ("statement_release_day", inferred_release),
+                ("payment_due_day", inferred_due),
+            ):
+                if (
+                    val is not None
+                    and (overwrite or getattr(acc, field_name) is None)
+                    and getattr(acc, field_name) != val
+                ):
+                    setattr(acc, field_name, val)
+                    changed = True
+
+        payment_dates: list[datetime] = list(card_credit_dates.get(acc_id, []))
+        for st_rec in recon.statements_by_account.get(acc_id, []):
+            for pay in st_rec.all_matched_payments:
+                payment_dates.append(_as_utc(pay.transaction_date))
+            for line in st_rec.next_statement_payment_lines:
+                if line.get("transaction_date"):
+                    payment_dates.append(_as_utc(line["transaction_date"]))
+        for _, bp_dt, _, _, _ in recon.bank_payments_by_card.get(acc_id, []):
+            payment_dates.append(_as_utc(bp_dt))
+
+        latest_pay_dt = max(payment_dates, default=None)
+        if latest_pay_dt is not None:
+            current_last_pay = _as_utc(acc.last_payment_date) if acc.last_payment_date else None
+            if (
+                overwrite or current_last_pay is None or latest_pay_dt > current_last_pay
+            ) and current_last_pay != latest_pay_dt:
+                acc.last_payment_date = latest_pay_dt
+                changed = True
+
+        if changed:
+            updated_count += 1
+
+    return updated_count
+
+
+def compute_statement_release_schedules(
+    session: Session,
+    target_year: int,
+    target_month: int,
+) -> list[dict[str, Any]]:
+    """Infer each active credit card's typical monthly statement release day and status for (target_year, target_month)."""
+    cc_by_id, cc_by_last4, secondary_to_primary = _resolve_cc_accounts(session)
+    if not cc_by_id:
+        return []
+
+    by_card_month, summaries = _collect_cc_statements_by_card(
+        session, cc_by_id, cc_by_last4, secondary_to_primary
+    )
+
+    candidate_ids = set(by_card_month.keys())
+    for acc_id, acc in cc_by_id.items():
+        if acc_id in secondary_to_primary:
+            continue
+        if (acc.status or "active") == "closed":
+            continue
+        if acc.statement_release_day is not None:
+            candidate_ids.add(acc_id)
+
+    if not candidate_ids:
+        return []
+
+    last_dom = calendar.monthrange(target_year, target_month)[1]
+    schedules: list[dict[str, Any]] = []
+
+    for acc_id in candidate_ids:
+        acc = cc_by_id[acc_id]
+        month_map = by_card_month.get(acc_id, {})
+        records = sorted(month_map.values(), key=lambda item: item[1], reverse=True)
+        anchor_dates = [item[1] for item in records]
+        inferred_day = _typical_day_of_month(anchor_dates) if anchor_dates else None
+        typical_day = acc.statement_release_day or inferred_day
+        if typical_day is None:
+            continue
+
+        email_dates = [
+            _as_utc(item[0].email_received_at)
+            for item in records
+            if item[0].email_received_at is not None
+        ]
+        typical_email_day = _typical_day_of_month(email_dates) if email_dates else None
+
+        expected_day = min(typical_day, last_dom)
+        expected_date = datetime(target_year, target_month, expected_day, tzinfo=UTC)
+
+        latest_stmt = records[0][0] if records else None
+        latest_dt = records[0][1] if records else None
+        latest_card4 = records[0][2] if records else None
+        period_entry = month_map.get((target_year, target_month))
+        period_stmt = period_entry[0] if period_entry else None
+        period_dt = period_entry[1] if period_entry else None
+
+        total_due: float | None = None
+        if period_stmt is not None:
+            sm = summaries.get(period_stmt.id)
+            raw_due = (
+                sm.total_due if (sm and sm.total_due is not None) else period_stmt.total_amount_due
+            )
+            if raw_due is not None:
+                total_due = float(raw_due)
+
+        schedules.append(
+            {
+                "account_id": acc.id,
+                "account_name": acc.name,
+                "issuer": (latest_stmt.issuer or "").upper() if latest_stmt else "",
+                "card_last4": acc.card_last4 or latest_card4,
+                "typical_day": typical_day,
+                "typical_email_day": typical_email_day,
+                "expected_day": expected_day,
+                "expected_date": expected_date.isoformat(),
+                "statement_count": len(records),
+                "released_in_period": period_stmt is not None,
+                "statement_id": period_stmt.id if period_stmt else None,
+                "actual_date": period_dt.isoformat() if period_dt else None,
+                "actual_day": period_dt.day if period_dt else None,
+                "email_received_date": (
+                    _as_utc(period_stmt.email_received_at).isoformat()
+                    if (period_stmt and period_stmt.email_received_at)
+                    else None
+                ),
+                "total_due": total_due,
+                "last_statement_date": latest_dt.isoformat() if latest_dt else None,
+                "billing_cycle_start_day": acc.billing_cycle_start_day,
+                "billing_cycle_end_day": acc.billing_cycle_end_day,
+                "payment_due_day": acc.payment_due_day,
+                "last_payment_date": (
+                    _as_utc(acc.last_payment_date).isoformat() if acc.last_payment_date else None
+                ),
+            }
+        )
+
+    schedules.sort(key=lambda item: (item["expected_day"], item["account_name"].lower()))
+    return schedules
+
+
+def _shift_year_month(year: int, month: int, delta_months: int) -> tuple[int, int]:
+    idx = (year * 12 + (month - 1)) + delta_months
+    return idx // 12, (idx % 12) + 1
+
+
+def resolve_billing_cycle_window(
+    start_day: int | None,
+    end_day: int | None,
+    as_of: date | datetime,
+) -> tuple[datetime, datetime, bool]:
+    """Return (cycle_start, cycle_end, cycle_configured) in UTC for a card's billing cycle as of `as_of`."""
+    ref = as_of.date() if isinstance(as_of, datetime) else as_of
+    configured = start_day is not None or end_day is not None
+
+    if start_day is None and end_day is None:
+        s_day = 1
+        e_day = 31
+    elif start_day is not None and end_day is None:
+        s_day = start_day
+        e_day = 31 if start_day == 1 else start_day - 1
+    elif start_day is None and end_day is not None:
+        e_day = end_day
+        s_day = 1 if end_day >= 28 else end_day + 1
+    else:
+        assert start_day is not None and end_day is not None
+        s_day = start_day
+        e_day = end_day
+
+    if s_day <= e_day:
+        y, m = ref.year, ref.month
+        cur_last = calendar.monthrange(y, m)[1]
+        clamped_start = min(s_day, cur_last)
+        clamped_end = min(e_day, cur_last)
+        if ref.day < clamped_start:
+            y, m = _shift_year_month(y, m, -1)
+        elif ref.day > clamped_end:
+            y, m = _shift_year_month(y, m, 1)
+        last_dom = calendar.monthrange(y, m)[1]
+        c_start = datetime(y, m, min(s_day, last_dom), 0, 0, 0, tzinfo=UTC)
+        c_end = datetime(y, m, min(e_day, last_dom), 23, 59, 59, tzinfo=UTC)
+        return c_start, c_end, configured
+
+    # Wrap-around cycle across month boundary (e.g. 12th -> 10th, or 21st -> 20th)
+    if ref.day <= e_day:
+        sy, sm = _shift_year_month(ref.year, ref.month, -1)
+        ey, em = ref.year, ref.month
+    else:
+        sy, sm = ref.year, ref.month
+        ey, em = _shift_year_month(ref.year, ref.month, 1)
+
+    s_last = calendar.monthrange(sy, sm)[1]
+    e_last = calendar.monthrange(ey, em)[1]
+    c_start = datetime(sy, sm, min(s_day, s_last), 0, 0, 0, tzinfo=UTC)
+    c_end = datetime(ey, em, min(e_day, e_last), 23, 59, 59, tzinfo=UTC)
+    return c_start, c_end, configured
+
+
+def compute_card_cycle_spend(
+    session: Session,
+    *,
+    account_ids: list[str],
+    cycle_start: datetime,
+    cycle_end: datetime,
+) -> tuple[Decimal, int]:
+    """Compute net credit card purchase spend (debits minus refunds, excluding bill payments) in [cycle_start, cycle_end]."""
+    from mymonee.db.models import FinancialEvent
+
+    if not account_ids:
+        return Decimal(0), 0
+
+    rows = session.execute(
+        select(
+            Posting.event_id,
+            Posting.direction,
+            Posting.amount,
+            Transaction.transaction_type,
+            Transaction.is_refund,
+        )
+        .join(FinancialEvent, FinancialEvent.id == Posting.event_id)
+        .join(Transaction, Transaction.financial_event_id == Posting.event_id)
+        .where(
+            Posting.account_id.in_(account_ids),
+            FinancialEvent.event_date >= cycle_start,
+            FinancialEvent.event_date <= cycle_end,
+            Transaction.transaction_type.notin_(["not_a_transaction", "declined", "transfer"]),
+            Transaction.is_duplicate.is_(False),
+        )
+    ).all()
+
+    debits = Decimal(0)
+    refunds = Decimal(0)
+    debit_events: set[str] = set()
+
+    for ev_id, p_dir, p_amt, tx_type, is_refund in rows:
+        amt = abs(Decimal(str(p_amt or 0)))
+        if amt <= 0:
+            continue
+        direction = str(p_dir).lower()
+        t_type = str(tx_type or "").lower()
+        if direction == "debit" and t_type not in ("refund", "reversal"):
+            debits += amt
+            debit_events.add(ev_id)
+        elif direction == "credit" and (is_refund or t_type in ("refund", "reversal")):
+            refunds += amt
+
+    return max(Decimal(0), debits - refunds), len(debit_events)
+
+
+def compute_credit_card_cycle_metrics(
+    session: Session,
+    *,
+    as_of: datetime | None = None,
+    recon: CCReconciliationResult | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Compute running billing-cycle spend and effective cycle/release/due metadata per active primary CC account."""
+    cc_by_id, cc_by_last4, secondary_to_primary = _resolve_cc_accounts(session)
+    if not cc_by_id:
+        return {}
+
+    primary_to_secondaries: dict[str, list[str]] = {}
+    for sec_id, prim_id in secondary_to_primary.items():
+        primary_to_secondaries.setdefault(prim_id, []).append(sec_id)
+
+    by_card_month, _ = _collect_cc_statements_by_card(
+        session, cc_by_id, cc_by_last4, secondary_to_primary
+    )
+    if recon is None:
+        recon = reconcile_credit_card_payments(session, apply_classification=False)
+
+    ref_dt = _as_utc(as_of) if as_of is not None else datetime.now(UTC)
+    metrics: dict[str, dict[str, Any]] = {}
+
+    for acc_id, acc in cc_by_id.items():
+        if acc_id in secondary_to_primary or (acc.status or "active") == "closed":
+            continue
+
+        month_map = by_card_month.get(acc_id, {})
+        records = sorted(month_map.values(), key=lambda item: item[1], reverse=True)
+
+        start_dates = sorted(
+            [_as_utc(s.statement_period_start) for s, _, _ in records if s.statement_period_start],
+            reverse=True,
+        )
+        end_dates = sorted(
+            [_as_utc(s.statement_period_end) for s, _, _ in records if s.statement_period_end],
+            reverse=True,
+        )
+        release_dates = [dt for _, dt, _ in records]
+        due_dates = sorted(
+            [_as_utc(s.payment_due_date) for s, _, _ in records if s.payment_due_date],
+            reverse=True,
+        )
+
+        eff_start_day = acc.billing_cycle_start_day or (
+            _typical_day_of_month(start_dates) if start_dates else None
+        )
+        eff_end_day = acc.billing_cycle_end_day or (
+            _typical_day_of_month(end_dates) if end_dates else None
+        )
+        eff_release_day = acc.statement_release_day or (
+            _typical_day_of_month(release_dates) if release_dates else None
+        )
+        eff_due_day = acc.payment_due_day or (
+            _typical_day_of_month(due_dates) if due_dates else None
+        )
+        if eff_end_day is None and eff_release_day is not None:
+            eff_end_day = eff_release_day - 1 if eff_release_day > 1 else 31
+
+        cycle_start, cycle_end, cycle_configured = resolve_billing_cycle_window(
+            eff_start_day, eff_end_day, ref_dt
+        )
+        covered_ids = [acc_id] + primary_to_secondaries.get(acc_id, [])
+        cycle_spend, cycle_tx_count = compute_card_cycle_spend(
+            session,
+            account_ids=covered_ids,
+            cycle_start=cycle_start,
+            cycle_end=cycle_end,
+        )
+
+        due_recs = recon.statements_by_account.get(acc_id, [])
+        avg_due: Decimal | None = None
+        due_vals = [r.due_amount for r in due_recs if r.due_amount > 0]
+        if due_vals:
+            avg_due = sum(due_vals, Decimal(0)) / Decimal(len(due_vals))
+
+        metrics[acc_id] = {
+            "account": acc,
+            "covered_ids": covered_ids,
+            "records": records,
+            "due_recs": due_recs,
+            "cycle_spend": cycle_spend,
+            "cycle_tx_count": cycle_tx_count,
+            "cycle_start": cycle_start,
+            "cycle_end": cycle_end,
+            "cycle_configured": cycle_configured,
+            "effective_start_day": eff_start_day,
+            "effective_end_day": eff_end_day,
+            "effective_release_day": eff_release_day,
+            "effective_due_day": eff_due_day,
+            "avg_due": avg_due,
+        }
+
+    return metrics
+
+
+def _collect_period_cc_payments(
+    session: Session,
+    *,
+    acc_id: str,
+    covered_ids: list[str],
+    recon: CCReconciliationResult,
+    target_year: int,
+    target_month: int,
+    cc_subcat_id: str | None,
+) -> list[tuple[datetime, Decimal]]:
+    """Collect deduplicated CC payment (date, amount) pairs for `acc_id` in (target_year, target_month)."""
+    debits: list[tuple[datetime, Decimal]] = []
+    credits: list[tuple[datetime, Decimal]] = []
+
+    for _, bp_dt, bp_amt, _, _ in recon.bank_payments_by_card.get(acc_id, []):
+        dt = _as_utc(bp_dt)
+        if dt.year == target_year and dt.month == target_month:
+            debits.append((dt, abs(bp_amt)))
+
+    for st_rec in recon.statements_by_account.get(acc_id, []):
+        for pay in st_rec.matched_debits:
+            dt = _as_utc(pay.transaction_date)
+            if dt.year == target_year and dt.month == target_month:
+                debits.append((dt, abs(pay.amount)))
+        for pay in st_rec.matched_credits:
+            dt = _as_utc(pay.transaction_date)
+            if dt.year == target_year and dt.month == target_month:
+                credits.append((dt, abs(pay.amount)))
+        for line in st_rec.next_statement_payment_lines:
+            if line.get("transaction_date"):
+                dt = _as_utc(line["transaction_date"])
+                if dt.year == target_year and dt.month == target_month:
+                    credits.append((dt, abs(Decimal(str(line["amount"])))))
+
+    # Also include direct payment credit postings on the card in target month
+    direct_rows = session.execute(
+        select(Transaction)
+        .join(Posting, Posting.event_id == Transaction.financial_event_id)
+        .where(
+            Posting.account_id.in_(covered_ids),
+            Posting.direction == "credit",
+            Transaction.direction == "credit",
+            Transaction.transaction_type.notin_(["not_a_transaction", "declined"]),
+            Transaction.is_duplicate.is_(False),
+        )
+    ).all()
+    for (tx,) in direct_rows:
+        dt = _as_utc(tx.transaction_date)
+        if dt.year != target_year or dt.month != target_month:
+            continue
+        if (
+            tx.transaction_type == "transfer"
+            or (cc_subcat_id and tx.subcategory_id == cc_subcat_id)
+            or _is_cc_payment_signal(tx, cc_subcat_id)
+        ):
+            credits.append((dt, abs(Decimal(str(tx.amount or 0)))))
+
+    # Deduplicate exact/near-identical entries within each side, then pair debits vs credits
+    def _dedup_side(entries: list[tuple[datetime, Decimal]]) -> list[tuple[datetime, Decimal]]:
+        out: list[tuple[datetime, Decimal]] = []
+        for dt, amt in sorted(entries, key=lambda x: x[0]):
+            if any(
+                abs(amt - o_amt) <= Decimal("1.00") and abs((dt - o_dt).days) <= 1
+                for o_dt, o_amt in out
+            ):
+                continue
+            out.append((dt, amt))
+        return out
+
+    uniq_debits = _dedup_side(debits)
+    uniq_credits = _dedup_side(credits)
+    if uniq_debits:
+        result = list(uniq_debits)
+        for c_dt, c_amt in uniq_credits:
+            if not any(
+                abs(c_amt - d_amt) <= Decimal("1.00") and abs((c_dt - d_dt).days) <= 4
+                for d_dt, d_amt in uniq_debits
+            ):
+                result.append((c_dt, c_amt))
+        return result
+    return uniq_credits
+
+
+def compute_credit_card_recurring_bills(
+    session: Session,
+    target_year: int,
+    target_month: int,
+    *,
+    existing_bill_names: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build Variable Bill / Recurring Payment entries for active credit cards in (target_year, target_month)."""
+    recon = reconcile_credit_card_payments(session, apply_classification=False)
+    last_dom = calendar.monthrange(target_year, target_month)[1]
+    now = datetime.now(UTC)
+    if (target_year, target_month) >= (now.year, now.month):
+        as_of = now
+    else:
+        as_of = datetime(target_year, target_month, last_dom, 23, 59, 59, tzinfo=UTC)
+
+    metrics_by_card = compute_credit_card_cycle_metrics(session, as_of=as_of, recon=recon)
+    if not metrics_by_card:
+        return []
+
+    cc_subcat = session.scalar(select(Subcategory).where(Subcategory.slug == "credit-card-payment"))
+    cc_subcat_id = cc_subcat.id if cc_subcat else None
+    existing_lower = {n.strip().lower() for n in (existing_bill_names or set()) if n}
+
+    cc_bills: list[dict[str, Any]] = []
+    for acc_id, info in metrics_by_card.items():
+        acc: Account = info["account"]
+        bill_name = f"{acc.name} Bill"
+        if acc.name.strip().lower() in existing_lower or bill_name.lower() in existing_lower:
+            continue
+
+        due_recs: list[StatementDueRecord] = info["due_recs"]
+        records = info["records"]
+        cycle_spend: Decimal = info["cycle_spend"]
+        eff_start_day: int | None = info["effective_start_day"]
+        eff_end_day: int | None = info["effective_end_day"]
+        eff_release_day: int | None = info["effective_release_day"]
+        eff_due_day: int | None = info["effective_due_day"]
+        avg_due: Decimal | None = info["avg_due"]
+
+        period_due_rec = next(
+            (
+                r
+                for r in due_recs
+                if r.payment_due_date
+                and r.payment_due_date.year == target_year
+                and r.payment_due_date.month == target_month
+            ),
+            None,
+        )
+        latest_stmt = due_recs[0] if due_recs else None
+
+        period_payments = _collect_period_cc_payments(
+            session,
+            acc_id=acc_id,
+            covered_ids=info["covered_ids"],
+            recon=recon,
+            target_year=target_year,
+            target_month=target_month,
+            cc_subcat_id=cc_subcat_id,
+        )
+
+        # Skip dormant cards with no schedule, no statements, no spend, and no payments
+        if (
+            not records
+            and eff_release_day is None
+            and eff_due_day is None
+            and cycle_spend <= 0
+            and not period_payments
+            and not info["cycle_configured"]
+        ):
+            continue
+
+        if period_due_rec and period_due_rec.payment_due_date is not None:
+            effective_due = _as_utc(period_due_rec.payment_due_date)
+            expected_day = effective_due.day
+        elif eff_due_day is not None:
+            expected_day = min(eff_due_day, last_dom)
+            effective_due = datetime(target_year, target_month, expected_day, tzinfo=UTC)
+        elif eff_release_day is not None:
+            expected_day = min(eff_release_day, last_dom)
+            effective_due = datetime(target_year, target_month, expected_day, tzinfo=UTC)
+        else:
+            expected_day = min(eff_end_day or last_dom, last_dom)
+            effective_due = datetime(target_year, target_month, expected_day, tzinfo=UTC)
+
+        paid_in_period = False
+        paid_date_iso: str | None = None
+        paid_amount_val: float | None = None
+
+        if period_due_rec is not None:
+            if period_due_rec.payment_status == "PAID" or (
+                period_due_rec.payment_status == "NO_DUE" and period_due_rec.due_amount <= 0
+            ):
+                paid_in_period = True
+                if period_payments:
+                    paid_date_iso = max(dt for dt, _ in period_payments).isoformat()
+                    paid_amount_val = float(sum((amt for _, amt in period_payments), Decimal(0)))
+                else:
+                    matched_dates = [
+                        _as_utc(p.transaction_date) for p in period_due_rec.all_matched_payments
+                    ]
+                    if matched_dates:
+                        paid_date_iso = max(matched_dates).isoformat()
+                    paid_amount_val = float(period_due_rec.paid_amount)
+        elif period_payments:
+            paid_in_period = True
+            paid_date_iso = max(dt for dt, _ in period_payments).isoformat()
+            paid_amount_val = float(sum((amt for _, amt in period_payments), Decimal(0)))
+
+        # Expected amount & billing status
+        billing_status = "paid" if paid_in_period else "accruing"
+        if period_due_rec is not None and not paid_in_period:
+            remaining = max(
+                Decimal(0),
+                period_due_rec.due_amount
+                - period_due_rec.paid_amount
+                - period_due_rec.in_cycle_credits,
+            )
+            expected_amount = float(remaining if remaining > 0 else period_due_rec.due_amount)
+            billing_status = "due"
+        elif (
+            latest_stmt is not None
+            and latest_stmt.payment_status in ("UNPAID", "PARTIAL")
+            and not paid_in_period
+        ):
+            remaining = max(
+                Decimal(0),
+                latest_stmt.due_amount - latest_stmt.paid_amount - latest_stmt.in_cycle_credits,
+            )
+            expected_amount = float(remaining if remaining > 0 else latest_stmt.due_amount)
+            billing_status = "due"
+        elif cycle_spend > 0:
+            expected_amount = float(cycle_spend)
+            billing_status = "paid" if paid_in_period else "accruing"
+        elif avg_due is not None:
+            expected_amount = float(avg_due)
+        elif paid_amount_val is not None:
+            expected_amount = paid_amount_val
+        else:
+            expected_amount = 0.0
+
+        last_paid_iso = (
+            _as_utc(acc.last_payment_date).isoformat() if acc.last_payment_date else None
+        )
+        if last_paid_iso is None and due_recs:
+            all_pay_dts = [
+                _as_utc(p.transaction_date) for r in due_recs for p in r.all_matched_payments
+            ]
+            if all_pay_dts:
+                last_paid_iso = max(all_pay_dts).isoformat()
+
+        cycle_label = (
+            f"{eff_start_day}–{eff_end_day}"
+            if (eff_start_day is not None and eff_end_day is not None)
+            else None
+        )
+
+        cc_bills.append(
+            {
+                "id": f"cc-bill-{acc.id}",
+                "name": bill_name,
+                "expected_amount": expected_amount,
+                "due_date": effective_due.isoformat(),
+                "frequency": "monthly",
+                "status": "active",
+                "recurring_transaction_id": f"cc-bill-{acc.id}",
+                "expected_day": expected_day,
+                "paid_in_period": paid_in_period,
+                "paid_date": paid_date_iso,
+                "paid_amount": paid_amount_val,
+                "last_paid_date": last_paid_iso,
+                "bill_type": "CREDIT_CARD",
+                "account_id": acc.id,
+                "card_last4": acc.card_last4,
+                "cycle_spend": float(cycle_spend),
+                "cycle_tx_count": info["cycle_tx_count"],
+                "cycle_start": info["cycle_start"].isoformat(),
+                "cycle_end": info["cycle_end"].isoformat(),
+                "cycle_configured": info["cycle_configured"],
+                "billing_cycle_label": cycle_label,
+                "statement_due": (
+                    float(period_due_rec.due_amount)
+                    if period_due_rec
+                    else (float(latest_stmt.due_amount) if latest_stmt else None)
+                ),
+                "statement_payment_status": (
+                    period_due_rec.payment_status
+                    if period_due_rec
+                    else (latest_stmt.payment_status if latest_stmt else None)
+                ),
+                "billing_status": billing_status,
+            }
+        )
+
+    cc_bills.sort(key=lambda b: (b["expected_day"] or 99, b["name"].lower()))
+    return cc_bills

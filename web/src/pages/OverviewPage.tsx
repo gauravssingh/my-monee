@@ -4,11 +4,13 @@ import {
   api,
   type Account,
   type Bill,
+  type CashflowRunway,
   type CategoryTree,
   type DataIssueType,
   type FinancialTrends,
   type GmailMessageView,
   type Overview,
+  type StatementReleaseSchedule,
   type Subscription,
   type Transaction,
 } from "../api";
@@ -26,6 +28,7 @@ import BankDetailCards from "../components/overview/BankDetailCards";
 import RecentTransactionsFeed from "../components/overview/RecentTransactionsFeed";
 import { useToast } from "../hooks/useToast";
 import { formatCompactMoney, formatDate, formatMoney } from "../format";
+import { computeDerivedRunway, type RunwayMode } from "../utils/cashflowRunway";
 
 function getGreetingStrings() {
   const now = new Date();
@@ -58,10 +61,16 @@ export default function OverviewPage() {
   const [date, setDate] = useState({ year: currentYear, month: currentMonth });
 
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [runway, setRunway] = useState<CashflowRunway | null>(null);
+  const [runwayMode, setRunwayMode] = useState<RunwayMode>("carryover");
+  const [simulatedTransfer, setSimulatedTransfer] = useState<number>(0);
+  const [cardPreSalaryOverrides, setCardPreSalaryOverrides] = useState<Record<string, boolean>>({});
+  const [applyAuditPreview, setApplyAuditPreview] = useState<boolean>(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<string>>(new Set());
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
+  const [statementReleases, setStatementReleases] = useState<StatementReleaseSchedule[]>([]);
   const [categories, setCategories] = useState<CategoryTree[]>([]);
   const [recentTransactions, setRecentTransactions] = useState<Transaction[]>([]);
   const [txLoading, setTxLoading] = useState(false);
@@ -120,15 +129,22 @@ export default function OverviewPage() {
     setLoading(true);
     setShowAllLiving(false);
     try {
-      const [overviewRes, trendsRes, accountsRes, recurringRes, catsRes] = await Promise.all([
+      const [overviewRes, runwayRes, trendsRes, accountsRes, recurringRes, catsRes] = await Promise.all([
         api.overview(date.year, date.month),
+        api.cashflowRunway(date.year, date.month).catch(() => null),
         api.financialTrends(6, date.year, date.month).catch(() => null),
         api.accounts().catch(() => ({ net_worth: 0, assets: 0, liabilities: 0, accounts: [] as Account[] })),
-        api.getRecurring(date.year, date.month).catch(() => ({ subscriptions: [], bills: [], detected: [] })),
+        api.getRecurring(date.year, date.month).catch(() => ({
+          subscriptions: [],
+          bills: [],
+          statement_releases: [],
+          detected: [],
+        })),
         api.categories().catch(() => ({ items: [] as CategoryTree[] })),
       ]);
 
       setOverview(overviewRes);
+      setRunway(runwayRes);
       if (trendsRes) setFinancialTrends(trendsRes);
       setAccounts(accountsRes.accounts || []);
       setSelectedAccountIds((prev) => {
@@ -140,6 +156,7 @@ export default function OverviewPage() {
       });
       setSubscriptions(recurringRes.subscriptions || []);
       setBills(recurringRes.bills || []);
+      setStatementReleases(recurringRes.statement_releases || []);
       setCategories(catsRes.items || []);
       setError(null);
     } catch (err) {
@@ -189,6 +206,40 @@ export default function OverviewPage() {
       return next;
     });
   };
+
+  const handleToggleCardPreSalary = useCallback((accountId: string, preSalary: boolean) => {
+    setCardPreSalaryOverrides((prev) => ({ ...prev, [accountId]: preSalary }));
+  }, []);
+
+  const handleUpdateCashRole = useCallback(
+    async (accountId: string, cashRole: "operating" | "savings") => {
+      try {
+        await api.updateAccountCashRole(accountId, cashRole);
+        setSimulatedTransfer(0);
+        showToast(
+          cashRole === "savings"
+            ? "Account marked as Savings Reserve (untouched)"
+            : "Account set as Operating Cash",
+          "success"
+        );
+        await loadDashboardData();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Could not update account role", "error");
+      }
+    },
+    [loadDashboardData, showToast]
+  );
+
+  const derivedRunway = useMemo(
+    () =>
+      computeDerivedRunway(runway, {
+        mode: runwayMode,
+        simulatedTransfer,
+        cardPreSalaryOverrides,
+        applyAuditPreview,
+      }),
+    [runway, runwayMode, simulatedTransfer, cardPreSalaryOverrides, applyAuditPreview]
+  );
 
   const handleViewEmail = async (tx: Transaction) => {
     if (!tx.source_email_id) return;
@@ -381,6 +432,17 @@ export default function OverviewPage() {
           <RecurringCalendarCard
             subscriptions={subscriptions}
             bills={bills}
+            statementReleases={statementReleases}
+            salaryReset={
+              runway
+                ? {
+                    date: runway.salary_cycle.next_salary_date,
+                    amount: runway.salary_cycle.expected_next_salary,
+                    daysRemaining: runway.salary_cycle.days_remaining,
+                  }
+                : null
+            }
+            remainingPreSalaryDue={derivedRunway?.remainingPreSalaryDue ?? null}
             currency={overview.currency}
             year={date.year}
             month={date.month}
@@ -398,6 +460,25 @@ export default function OverviewPage() {
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {runway && runway.audit_notes.length > 0 && (
+                <button
+                  type="button"
+                  className={`overview-audit-pill ${applyAuditPreview ? "applied" : ""}`}
+                  onClick={() => setApplyAuditPreview((v) => !v)}
+                  title={runway.audit_notes.map((n) => n.detail).join(" | ")}
+                >
+                  <span>{applyAuditPreview ? "✓" : "⚠"}</span>
+                  <span>
+                    {applyAuditPreview
+                      ? `Previewing +${formatMoney(derivedRunway?.auditBonusApplied || 0, overview.currency)} cheque fix`
+                      : `${runway.audit_notes.length} cheque direction note (+${formatCompactMoney(
+                          runway.audit_notes.reduce((s, n) => s + n.balance_impact, 0),
+                          overview.currency
+                        )})`}
+                  </span>
+                </button>
+              )}
+
               {overview.review.needs_review_count > 0 && (
                 <Link
                   to={`/review?date_from=${monthParamFrom}&date_to=${monthParamTo}`}
@@ -442,82 +523,217 @@ export default function OverviewPage() {
           </div>
 
           {/* 3-Up KPI Strip inside Center Column */}
-          <div className="overview-center-kpis">
-            <button type="button" className="flow-metric-card" onClick={() => openTrend("spent")}>
-              <div className="flow-metric-header">
-                <span className="flow-metric-label">Monthly Spend</span>
-                <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)" }}>Trend ↗</span>
+          {runway && derivedRunway ? (
+            <div className="overview-center-kpis">
+              <div className="flow-metric-card runway-primary-kpi">
+                <div className="flow-metric-header">
+                  <span className="flow-metric-label">Safe to Spend</span>
+                  <div className="runway-mini-switch" role="group" aria-label="Safe to spend horizon">
+                    <button
+                      type="button"
+                      className={runwayMode === "carryover" ? "active" : ""}
+                      onClick={() => setRunwayMode("carryover")}
+                      title="Hold back reserve so next salary isn't squeezed by post-salary CC bills"
+                    >
+                      Jan-Safe
+                    </button>
+                    <button
+                      type="button"
+                      className={runwayMode === "cashonly" ? "active" : ""}
+                      onClick={() => setRunwayMode("cashonly")}
+                      title="Pure operating cash minus remaining pre-salary bills"
+                    >
+                      This-Mo
+                    </button>
+                  </div>
+                </div>
+                <div
+                  className="flow-metric-amount"
+                  style={{
+                    color:
+                      derivedRunway.headlineSafe < 0
+                        ? "var(--debit)"
+                        : derivedRunway.headlineSafe >= 20000
+                          ? "var(--credit)"
+                          : "var(--ink)",
+                  }}
+                >
+                  {formatMoney(derivedRunway.headlineSafe, overview.currency)}
+                </div>
+                <div className="flow-metric-hint">
+                  {formatMoney(derivedRunway.dailySafe, overview.currency)}/day
+                  {runwayMode === "carryover" && derivedRunway.carryoverHoldback > 0
+                    ? ` · holds ${formatCompactMoney(derivedRunway.carryoverHoldback, overview.currency)}`
+                    : ` · ${derivedRunway.daysRemaining}d to reset`}
+                </div>
               </div>
-              <div className="flow-metric-amount">{formatMoney(overview.summary.spent, overview.currency)}</div>
-              <div className="flow-metric-hint">
-                {overview.month_comparison.spent_change_pct != null ? (
-                  <span className={overview.month_comparison.spent_change_pct <= 0 ? "metric-delta up" : "metric-delta down"}>
-                    {overview.month_comparison.spent_change_pct > 0 ? "↑" : "↓"}{" "}
-                    {Math.abs(overview.month_comparison.spent_change_pct).toFixed(1)}% vs {prevMonthName}
-                  </span>
-                ) : (
-                  `${overview.summary.transaction_count} transactions`
-                )}
-              </div>
-            </button>
 
-            <button type="button" className="flow-metric-card" onClick={() => openTrend("income")}>
-              <div className="flow-metric-header">
-                <span className="flow-metric-label">Monthly Income</span>
-                <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)" }}>Trend ↗</span>
-              </div>
-              <div className="flow-metric-amount" style={{ color: "var(--credit)" }}>
-                {formatMoney(overview.summary.income, overview.currency)}
-              </div>
-              <div className="flow-metric-hint">
-                {overview.month_comparison.income_change_pct != null ? (
-                  <span className={overview.month_comparison.income_change_pct >= 0 ? "metric-delta up" : "metric-delta down"}>
-                    {overview.month_comparison.income_change_pct >= 0 ? "↑" : "↓"}{" "}
-                    {Math.abs(overview.month_comparison.income_change_pct).toFixed(1)}% vs {prevMonthName}
+              <div className="flow-metric-card">
+                <div className="flow-metric-header">
+                  <span className="flow-metric-label">Operating Cash</span>
+                  <span className="runway-kpi-tag navy">
+                    {runway.balances.operating_accounts[0]?.name.replace(/\s+Bank$/i, "") || "Checking"}
                   </span>
-                ) : (
-                  "Pay-period attributed"
-                )}
+                </div>
+                <div className="flow-metric-amount">
+                  {formatMoney(derivedRunway.operatingCash, overview.currency)}
+                </div>
+                <div className="flow-metric-hint">
+                  −{formatMoney(derivedRunway.remainingPreSalaryDue, overview.currency)} bills before reset
+                </div>
               </div>
-            </button>
 
-            <button type="button" className="flow-metric-card" onClick={() => openTrend("cash_flow")}>
-              <div className="flow-metric-header">
-                <span className="flow-metric-label">Net Cash Flow</span>
-                <span style={{ fontSize: "var(--text-2xs)", color: overview.summary.net_cash_flow >= 0 ? "var(--credit)" : "var(--debit)", fontWeight: 600 }}>
-                  {overview.summary.net_cash_flow >= 0 ? "Healthy" : "Deficit"}
-                </span>
+              <div className="flow-metric-card savings-reserve-kpi">
+                <div className="flow-metric-header">
+                  <span className="flow-metric-label">Savings Reserve</span>
+                  <span className={`runway-kpi-tag ${simulatedTransfer > 0 ? "warn" : "green"}`}>
+                    {simulatedTransfer > 0
+                      ? `−${formatCompactMoney(simulatedTransfer, overview.currency)} sim`
+                      : "Untouched"}
+                  </span>
+                </div>
+                <div className="flow-metric-amount" style={{ color: "var(--credit)" }}>
+                  {formatMoney(derivedRunway.savingsReserve, overview.currency)}
+                </div>
+                <div className="flow-metric-hint">
+                  {runway.balances.savings_accounts.length > 0
+                    ? `${runway.balances.savings_accounts.map((a) => a.name).join(" + ")} · Excluded`
+                    : "Tag ICICI in Accounts → Reserve"}
+                </div>
               </div>
-              <div
-                className="flow-metric-amount"
-                style={{ color: overview.summary.net_cash_flow >= 0 ? "var(--credit)" : "var(--debit)" }}
-              >
-                {overview.summary.net_cash_flow >= 0 ? "+" : ""}
-                {formatMoney(overview.summary.net_cash_flow, overview.currency)}
-              </div>
-              <div className="flow-metric-hint">
-                {savingsRatePct != null
-                  ? `${savingsRatePct.toFixed(1)}% savings rate`
-                  : "Income minus total spending"}
-              </div>
-            </button>
-          </div>
+            </div>
+          ) : (
+            <div className="overview-center-kpis">
+              <button type="button" className="flow-metric-card" onClick={() => openTrend("spent")}>
+                <div className="flow-metric-header">
+                  <span className="flow-metric-label">Monthly Spend</span>
+                  <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)" }}>Trend ↗</span>
+                </div>
+                <div className="flow-metric-amount">{formatMoney(overview.summary.spent, overview.currency)}</div>
+                <div className="flow-metric-hint">
+                  {overview.month_comparison.spent_change_pct != null ? (
+                    <span className={overview.month_comparison.spent_change_pct <= 0 ? "metric-delta up" : "metric-delta down"}>
+                      {overview.month_comparison.spent_change_pct > 0 ? "↑" : "↓"}{" "}
+                      {Math.abs(overview.month_comparison.spent_change_pct).toFixed(1)}% vs {prevMonthName}
+                    </span>
+                  ) : (
+                    `${overview.summary.transaction_count} transactions`
+                  )}
+                </div>
+              </button>
+
+              <button type="button" className="flow-metric-card" onClick={() => openTrend("income")}>
+                <div className="flow-metric-header">
+                  <span className="flow-metric-label">Monthly Income</span>
+                  <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)" }}>Trend ↗</span>
+                </div>
+                <div className="flow-metric-amount" style={{ color: "var(--credit)" }}>
+                  {formatMoney(overview.summary.income, overview.currency)}
+                </div>
+                <div className="flow-metric-hint">
+                  {overview.month_comparison.income_change_pct != null ? (
+                    <span className={overview.month_comparison.income_change_pct >= 0 ? "metric-delta up" : "metric-delta down"}>
+                      {overview.month_comparison.income_change_pct >= 0 ? "↑" : "↓"}{" "}
+                      {Math.abs(overview.month_comparison.income_change_pct).toFixed(1)}% vs {prevMonthName}
+                    </span>
+                  ) : (
+                    "Pay-period attributed"
+                  )}
+                </div>
+              </button>
+
+              <button type="button" className="flow-metric-card" onClick={() => openTrend("cash_flow")}>
+                <div className="flow-metric-header">
+                  <span className="flow-metric-label">Net Cash Flow</span>
+                  <span style={{ fontSize: "var(--text-2xs)", color: overview.summary.net_cash_flow >= 0 ? "var(--credit)" : "var(--debit)", fontWeight: 600 }}>
+                    {overview.summary.net_cash_flow >= 0 ? "Healthy" : "Deficit"}
+                  </span>
+                </div>
+                <div
+                  className="flow-metric-amount"
+                  style={{ color: overview.summary.net_cash_flow >= 0 ? "var(--credit)" : "var(--debit)" }}
+                >
+                  {overview.summary.net_cash_flow >= 0 ? "+" : ""}
+                  {formatMoney(overview.summary.net_cash_flow, overview.currency)}
+                </div>
+                <div className="flow-metric-hint">
+                  {savingsRatePct != null
+                    ? `${savingsRatePct.toFixed(1)}% savings rate`
+                    : "Income minus total spending"}
+                </div>
+              </button>
+            </div>
+          )}
 
           <BalanceHeroCard
-            accounts={accounts}
-            selectedIds={selectedAccountIds}
-            onToggleAccount={handleToggleAccount}
             currency={overview.currency}
             overview={overview}
             trends={financialTrends}
+            runway={runway}
+            derivedRunway={derivedRunway}
+            runwayMode={runwayMode}
+            onToggleCardPreSalary={handleToggleCardPreSalary}
             onOpenTrendModal={openTrend}
           />
 
           <BankDetailCards
             accounts={accounts}
             selectedIds={selectedAccountIds}
+            onToggleAccount={handleToggleAccount}
             currency={overview.currency}
+            runway={runway}
+            derivedRunway={derivedRunway}
+            simulatedTransfer={simulatedTransfer}
+            onSimulatedTransferChange={setSimulatedTransfer}
+            onUpdateCashRole={handleUpdateCashRole}
           />
+
+          {runway && derivedRunway && (
+            <section className="runway-bridge-card" aria-label="Cross-Cycle Horizon Bridge">
+              <div className="runway-bridge-top">
+                <span className="hero-col-eyebrow" style={{ margin: 0 }}>
+                  2-Cycle Carryover Bridge ({derivedRunway.horizonDays}d Horizon)
+                </span>
+                <span className="runway-bridge-pace">
+                  Horizon free: {formatMoney(derivedRunway.freeTwoMonths, overview.currency)} (~
+                  {formatMoney(derivedRunway.twoMonthMonthlyPace, overview.currency)}/mo pace)
+                </span>
+              </div>
+              <div className="runway-bridge-grid">
+                <div className="runway-bridge-cell">
+                  <span className="runway-bridge-lbl">Operating Now</span>
+                  <span className="runway-bridge-val">{formatMoney(derivedRunway.operatingCash, overview.currency)}</span>
+                </div>
+                <div className="runway-bridge-cell">
+                  <span className="runway-bridge-lbl">+ Next Salary</span>
+                  <span className="runway-bridge-val" style={{ color: "var(--credit)" }}>
+                    +{formatMoney(derivedRunway.expectedNextSalary, overview.currency)}
+                  </span>
+                </div>
+                <div className="runway-bridge-cell">
+                  <span className="runway-bridge-lbl">− CC + Pre-Reset</span>
+                  <span className="runway-bridge-val" style={{ color: "var(--debit)" }}>
+                    −{formatMoney(derivedRunway.remainingPreSalaryDue + derivedRunway.postSalaryCcCarryover, overview.currency)}
+                  </span>
+                </div>
+                <div className="runway-bridge-cell">
+                  <span className="runway-bridge-lbl">− Next Mo Fixed</span>
+                  <span className="runway-bridge-val" style={{ color: "var(--debit)" }}>
+                    −{formatMoney(derivedRunway.nextMonthFixedBaseline, overview.currency)}
+                  </span>
+                </div>
+                <div className="runway-bridge-cell result">
+                  <span className="runway-bridge-lbl">2-Mo Free Pool</span>
+                  <span
+                    className="runway-bridge-val"
+                    style={{ color: derivedRunway.freeTwoMonths < 0 ? "var(--debit)" : "var(--credit)" }}
+                  >
+                    {formatMoney(derivedRunway.freeTwoMonths, overview.currency)}
+                  </span>
+                </div>
+              </div>
+            </section>
+          )}
         </div>
 
         {/* Right Column: Recent Transactions Feed */}

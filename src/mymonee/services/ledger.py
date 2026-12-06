@@ -38,6 +38,11 @@ class AccountBalanceProjection:
     statement_payment_status: str | None = None
     statement_paid_amount: Decimal | None = None
     unbilled_spend: Decimal | None = None
+    cycle_spend: Decimal | None = None
+    cycle_start: datetime | None = None
+    cycle_end: datetime | None = None
+    cycle_tx_count: int | None = None
+    cycle_configured: bool = False
 
 
 @dataclass(frozen=True)
@@ -162,12 +167,14 @@ def calculate_ledger_balances(session: Session) -> LedgerSummary:
     """Calculate canonical balance projections from ledger postings."""
     from mymonee.services.credit_cards import (
         _resolve_cc_accounts,
+        compute_credit_card_cycle_metrics,
         reconcile_credit_card_payments,
     )
 
     accounts = session.scalars(select(Account).order_by(Account.name)).all()
     anchors = _latest_bank_statement_anchors(session)
     cc_recon = reconcile_credit_card_payments(session, apply_classification=False)
+    cc_cycle_metrics = compute_credit_card_cycle_metrics(session, recon=cc_recon)
     _, _, secondary_to_primary = _resolve_cc_accounts(session)
     primary_to_secondaries: dict[str, list[str]] = {}
     for sec_id, prim_id in secondary_to_primary.items():
@@ -241,9 +248,33 @@ def calculate_ledger_balances(session: Session) -> LedgerSummary:
         stmt_pay_status: str | None = None
         stmt_paid_amt: Decimal | None = None
         unbilled_spend: Decimal | None = None
+        cycle_spend: Decimal | None = None
+        cycle_start: datetime | None = None
+        cycle_end: datetime | None = None
+        cycle_tx_count: int | None = None
+        cycle_configured = False
 
-        # Anchor bank asset accounts lacking a manual opening_balance to their latest PDF closing balance
-        if acc.is_asset and not acc.is_liability and opening == 0 and acc.id in anchors:
+        # Anchor bank asset accounts to their latest PDF closing balance when:
+        # - opening_balance is uninitialized (0),
+        # - the statement closes on or after an explicit opening_date, or
+        # - opening_balance was snapshotted directly from that closing balance without an opening_date.
+        use_bank_anchor = (
+            acc.is_asset
+            and not acc.is_liability
+            and acc.id in anchors
+            and (
+                opening == 0
+                or (
+                    acc.opening_date is not None
+                    and _as_utc(anchors[acc.id][0]) >= _as_utc(acc.opening_date)
+                )
+                or (
+                    acc.opening_date is None
+                    and abs(opening - anchors[acc.id][1]) <= Decimal("5.00")
+                )
+            )
+        )
+        if use_bank_anchor:
             anchor_dt, anchor_closing = anchors[acc.id]
             cutoff = datetime(
                 anchor_dt.year, anchor_dt.month, anchor_dt.day, tzinfo=UTC
@@ -287,10 +318,18 @@ def calculate_ledger_balances(session: Session) -> LedgerSummary:
                 stmt_pay_status = latest_primary.payment_status
                 stmt_paid_amt = Decimal(0)
                 unbilled_spend = Decimal(0)
+                cycle_spend = Decimal(0)
             else:
                 covered_ids = [acc.id] + primary_to_secondaries.get(acc.id, [])
                 card_stmts = cc_recon.statements_by_account.get(acc.id, [])
                 bank_payments = cc_recon.bank_payments_by_card.get(acc.id, [])
+                cycle_info = cc_cycle_metrics.get(acc.id)
+                if cycle_info is not None:
+                    cycle_spend = cycle_info["cycle_spend"]
+                    cycle_start = cycle_info["cycle_start"]
+                    cycle_end = cycle_info["cycle_end"]
+                    cycle_tx_count = cycle_info["cycle_tx_count"]
+                    cycle_configured = bool(cycle_info["cycle_configured"])
                 covered_credits: list[tuple[str, datetime, Decimal]] = []
                 for cid in covered_ids:
                     covered_credits.extend(card_credits_by_acc.get(cid, []))
@@ -322,9 +361,7 @@ def calculate_ledger_balances(session: Session) -> LedgerSummary:
                         else:
                             post_credits = Decimal(str(amt))
 
-                    post_credit_events = [
-                        ev for ev in covered_credits if ev[1] >= cutoff
-                    ]
+                    post_credit_events = [ev for ev in covered_credits if ev[1] >= cutoff]
                     unmatched_paid = _unmatched_bank_payments_total(
                         bank_payments,
                         post_credit_events,
@@ -376,6 +413,11 @@ def calculate_ledger_balances(session: Session) -> LedgerSummary:
             statement_payment_status=stmt_pay_status,
             statement_paid_amount=stmt_paid_amt,
             unbilled_spend=unbilled_spend,
+            cycle_spend=cycle_spend,
+            cycle_start=cycle_start,
+            cycle_end=cycle_end,
+            cycle_tx_count=cycle_tx_count,
+            cycle_configured=cycle_configured,
         )
         projections.append(proj)
 

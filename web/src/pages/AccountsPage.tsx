@@ -42,7 +42,11 @@ function AccountModal({
 
   useEffect(() => {
     if (open && account) {
-      setFormData({ ...account, status: account.status || "active" });
+      setFormData({
+        ...account,
+        account_type: (account.account_type || "BANK").toUpperCase(),
+        status: account.status || "active",
+      });
     } else {
       setFormData({
         name: "",
@@ -258,6 +262,49 @@ function AccountModal({
                   </div>
                 )}
               </div>
+
+              {formData.is_asset && !formData.is_liability && (
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 6 }}>
+                    Cashflow Role
+                  </label>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, width: "100%", minWidth: 0 }}>
+                    {[
+                      { id: "default", value: null as "operating" | "savings" | null, label: "Auto (Default)" },
+                      { id: "operating", value: "operating" as const, label: "Operating Cash (Spendable)" },
+                      { id: "savings", value: "savings" as const, label: "Savings Reserve (Untouched)" },
+                    ].map((roleOpt) => {
+                      const currVal = formData.cash_role || null;
+                      const isSelected = currVal === roleOpt.value;
+                      return (
+                        <button
+                          key={roleOpt.id}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, cash_role: roleOpt.value })}
+                          style={{
+                            padding: "4px 11px",
+                            height: 28,
+                            borderRadius: "var(--radius-sm)",
+                            border: `1px solid ${isSelected ? (roleOpt.value === "savings" ? "var(--credit)" : "var(--accent)") : "var(--line)"}`,
+                            background: isSelected ? (roleOpt.value === "savings" ? "var(--credit-soft)" : "var(--accent-soft)") : "var(--surface)",
+                            color: isSelected ? (roleOpt.value === "savings" ? "var(--credit)" : "var(--accent)") : "var(--ink-secondary)",
+                            fontWeight: isSelected ? 600 : 400,
+                            cursor: "pointer",
+                            fontSize: "0.8rem",
+                            outline: "none",
+                            transition: "all 0.15s ease",
+                          }}
+                        >
+                          {roleOpt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)", marginTop: 4 }}>
+                    Savings Reserve accounts appear on your Dashboard but stay excluded from Safe-to-Spend runway.
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 
@@ -427,6 +474,121 @@ function AccountModal({
               )}
             </div>
           </section>
+
+          {formData.account_type === "CREDIT_CARD" && (
+            <section style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 }}>
+              <h3 style={{ fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-muted)", margin: 0, fontWeight: 700 }}>
+                BILLING CYCLE &amp; DATES
+              </h3>
+              <div className="account-form-grid" style={{ gap: 10 }}>
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Billing Cycle Start Day
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={31}
+                    value={formData.billing_cycle_start_day ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setFormData({
+                        ...formData,
+                        billing_cycle_start_day: raw ? parseInt(raw, 10) : null,
+                      });
+                    }}
+                    placeholder="e.g. 21"
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Billing Cycle End Day
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={31}
+                    value={formData.billing_cycle_end_day ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setFormData({
+                        ...formData,
+                        billing_cycle_end_day: raw ? parseInt(raw, 10) : null,
+                      });
+                    }}
+                    placeholder="e.g. 20"
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Statement Release Day
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={31}
+                    value={formData.statement_release_day ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setFormData({
+                        ...formData,
+                        statement_release_day: raw ? parseInt(raw, 10) : null,
+                      });
+                    }}
+                    placeholder="e.g. 21"
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Payment Due Day
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={31}
+                    value={formData.payment_due_day ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setFormData({
+                        ...formData,
+                        payment_due_day: raw ? parseInt(raw, 10) : null,
+                      });
+                    }}
+                    placeholder="e.g. 9"
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div className="field" style={{ width: "100%", minWidth: 0, gridColumn: "1 / -1" }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Last Payment Date
+                  </label>
+                  <input
+                    type="date"
+                    className="input"
+                    value={formData.last_payment_date ? formData.last_payment_date.slice(0, 10) : ""}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        last_payment_date: e.target.value || null,
+                      })
+                    }
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+              </div>
+            </section>
+          )}
         </div>
 
         <footer
@@ -466,11 +628,26 @@ function formatPeriod(startStr: string | null | undefined, endStr: string | null
   return startStr || endStr || "—";
 }
 
-function formatDate(dateStr: string | null | undefined): string {
+function formatOrdinalDay(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+function formatDate(dateStr: string | null | undefined, includeYear = false): string {
   if (!dateStr) return "—";
   try {
     const d = new Date(dateStr);
-    return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+    return d.toLocaleDateString("en-IN", includeYear ? { day: "2-digit", month: "short", year: "numeric" } : { day: "2-digit", month: "short" });
   } catch {
     return dateStr;
   }
@@ -784,6 +961,21 @@ function CreditCardAccountItem({
                   </div>
                 </div>
               )}
+              {account.cycle_spend !== undefined && account.cycle_spend !== null && (
+                <div>
+                  <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Current Cycle Spend</div>
+                  <div style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 3 }}>
+                    {formatMoney(account.cycle_spend, account.currency)}
+                  </div>
+                  {account.cycle_start && account.cycle_end && (
+                    <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", marginTop: 2 }}>
+                      {formatDate(account.cycle_start)} – {formatDate(account.cycle_end)}
+                      {account.cycle_tx_count != null ? ` · ${account.cycle_tx_count} txn${account.cycle_tx_count === 1 ? "" : "s"}` : ""}
+                      {!account.cycle_configured ? " (month)" : ""}
+                    </div>
+                  )}
+                </div>
+              )}
               <div>
                 <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Credit Limit</div>
                 <div style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 3 }}>
@@ -794,6 +986,32 @@ function CreditCardAccountItem({
                 <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Available Credit</div>
                 <div style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 3, color: "var(--credit)" }}>
                   {account.credit_limit ? formatMoney(Math.max(0, account.credit_limit - account.balance), account.currency) : "—"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Billing Cycle</div>
+                <div style={{ fontSize: "0.95rem", fontWeight: 500, marginTop: 3 }}>
+                  {account.billing_cycle_start_day && account.billing_cycle_end_day
+                    ? `${formatOrdinalDay(account.billing_cycle_start_day)} – ${formatOrdinalDay(account.billing_cycle_end_day)}`
+                    : "—"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Statement Release</div>
+                <div style={{ fontSize: "0.95rem", fontWeight: 500, marginTop: 3 }}>
+                  {account.statement_release_day ? `${formatOrdinalDay(account.statement_release_day)} of month` : "—"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Payment Due Day</div>
+                <div style={{ fontSize: "0.95rem", fontWeight: 500, marginTop: 3 }}>
+                  {account.payment_due_day ? `${formatOrdinalDay(account.payment_due_day)} of month` : "—"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Last Payment Date</div>
+                <div style={{ fontSize: "0.95rem", fontWeight: 500, marginTop: 3 }}>
+                  {account.last_payment_date ? formatDate(account.last_payment_date, true) : "—"}
                 </div>
               </div>
               <div>
@@ -1072,6 +1290,7 @@ export default function AccountsPage() {
   const [uploadAccount, setUploadAccount] = useState<Account | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [statementRefreshKey, setStatementRefreshKey] = useState(0);
+  const [syncingCards, setSyncingCards] = useState(false);
 
   const { showToast } = useToast();
 
@@ -1120,6 +1339,25 @@ export default function AccountsPage() {
       loadData();
     } catch (err: any) {
       showToast(err.message, "error");
+    }
+  };
+
+  const handleSyncCardCycles = async () => {
+    setSyncingCards(true);
+    try {
+      const res = await api.reconcileCreditCards();
+      await loadData();
+      setStatementRefreshKey((k) => k + 1);
+      showToast(
+        res.core_records_updated > 0
+          ? `Synced ${res.core_records_updated} card record(s) from statements & payments`
+          : "All credit card records are up to date",
+        "success"
+      );
+    } catch (err: any) {
+      showToast(err.message || "Failed to sync credit card records", "error");
+    } finally {
+      setSyncingCards(false);
     }
   };
 
@@ -1292,9 +1530,26 @@ export default function AccountsPage() {
                       </Link>
                     </td>
                     <td>
-                      <span className="badge" style={{ fontWeight: 500, textTransform: "none", fontSize: "0.78rem" }}>
-                        {formatAccountType(a.account_type)}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span className="badge" style={{ fontWeight: 500, textTransform: "none", fontSize: "0.78rem" }}>
+                          {formatAccountType(a.account_type)}
+                        </span>
+                        {(a.resolved_cash_role || a.cash_role) === "savings" && (
+                          <span
+                            className="badge"
+                            style={{
+                              fontWeight: 600,
+                              textTransform: "none",
+                              fontSize: "0.72rem",
+                              background: "var(--credit-soft)",
+                              color: "var(--credit)",
+                              borderColor: "rgba(22, 163, 74, 0.24)",
+                            }}
+                          >
+                            Savings Reserve
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -1372,9 +1627,25 @@ export default function AccountsPage() {
                   </Link>
                 </div>
                 <div className="tx-card-footer" style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
-                  <span className="badge" style={{ textTransform: "none", fontSize: "0.78rem" }}>
-                    {formatAccountType(a.account_type)}
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span className="badge" style={{ textTransform: "none", fontSize: "0.78rem" }}>
+                      {formatAccountType(a.account_type)}
+                    </span>
+                    {(a.resolved_cash_role || a.cash_role) === "savings" && (
+                      <span
+                        className="badge"
+                        style={{
+                          textTransform: "none",
+                          fontSize: "0.72rem",
+                          fontWeight: 600,
+                          background: "var(--credit-soft)",
+                          color: "var(--credit)",
+                        }}
+                      >
+                        Savings Reserve
+                      </span>
+                    )}
+                  </div>
                   <div className="tx-card-actions">
                     <button className="btn quiet icon-btn" type="button" title="Edit Account" aria-label={`Edit ${a.name}`} onClick={() => { setEditingAccount(a); setModalOpen(true); }} style={{ width: 34, height: 34 }}>
                       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
@@ -1401,10 +1672,31 @@ export default function AccountsPage() {
               {liabilities.length} {liabilities.length === 1 ? "card" : "cards"}
             </div>
           </div>
-          <div style={{ textAlign: "right" }}>
-            <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 600 }}>Total Outstanding</div>
-            <div className="tx-amount debit" style={{ fontWeight: 700, fontSize: "1.15rem" }}>
-              {formatMoney(totalLiabilityBalance)}
+          <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+            {liabilities.length > 0 && (
+              <button
+                type="button"
+                className="btn quiet"
+                onClick={handleSyncCardCycles}
+                disabled={syncingCards}
+                style={{
+                  fontSize: "0.8rem",
+                  padding: "5px 12px",
+                  height: 32,
+                  border: "1px solid var(--line)",
+                  background: "var(--surface)",
+                  borderRadius: "var(--radius-sm)",
+                }}
+                title="Populate billing cycles, statement release dates, and last payment dates from statements and reconciled payments"
+              >
+                {syncingCards ? "Syncing..." : "Sync Card Cycles"}
+              </button>
+            )}
+            <div style={{ textAlign: "right" }}>
+              <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 600 }}>Total Outstanding</div>
+              <div className="tx-amount debit" style={{ fontWeight: 700, fontSize: "1.15rem" }}>
+                {formatMoney(totalLiabilityBalance)}
+              </div>
             </div>
           </div>
         </div>
