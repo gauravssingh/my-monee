@@ -110,12 +110,14 @@ class LoggingConfig(BaseModel):
 
 
 class SchedulerConfig(BaseModel):
-    enabled: bool = False
+    enabled: bool = True
     interval_minutes: int = 15
 
 
 class GmailConfig(BaseModel):
     enabled: bool = True
+    auto_sync_enabled: bool = True
+    auto_sync_interval_minutes: int = Field(default=60, ge=1)
     credentials_file: Path | None = None
     scopes: list[str] = Field(
         default_factory=lambda: ["https://www.googleapis.com/auth/gmail.readonly"]

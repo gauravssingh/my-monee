@@ -215,11 +215,15 @@ def pair_cross_account_transfers(
 
 def run_full_reconciliation(session: Session) -> dict[str, Any]:
     """Execute all reconciliation routines across the ledger."""
+    from mymonee.services.credit_cards import reconcile_credit_card_payments
+
     refund_links = pair_refunds(session)
     transfer_links = pair_cross_account_transfers(session)
+    cc_result = reconcile_credit_card_payments(session, apply_classification=True)
     session.commit()
     return {
         "refunds_paired": len(refund_links),
         "transfers_paired": len(transfer_links),
+        "cc_payments_classified": len(cc_result.classified_transactions),
         "total_links_created": len(refund_links) + len(transfer_links),
     }

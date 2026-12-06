@@ -309,10 +309,10 @@ export default function FinancialTrendModal({
               </svg>
             </div>
             <div style={{ minWidth: 0 }}>
-              <h2 id={titleId} style={{ margin: 0, fontSize: "1.1rem", fontWeight: 700, color: "var(--ink)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              <h2 id={titleId} style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {metricTitles[activeMetric].title}
               </h2>
-              <p style={{ margin: "2px 0 0", color: "var(--ink-muted)", fontSize: "0.8rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              <p className="lead" style={{ margin: "2px 0 0", fontSize: "var(--text-sm)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {metricTitles[activeMetric].subtitle}
               </p>
             </div>

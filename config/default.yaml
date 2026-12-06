@@ -21,11 +21,13 @@ logging:
   file: null
 
 scheduler:
-  enabled: false
+  enabled: true
   interval_minutes: 15
 
 gmail:
   enabled: true
+  auto_sync_enabled: true
+  auto_sync_interval_minutes: 60
   # null → <data_dir>/gmail_credentials.json (OAuth Desktop client secrets)
   credentials_file: null
   scopes:

@@ -12,6 +12,12 @@ export interface Account {
   upi_identifier_masked?: string;
   credit_limit?: number;
   opening_balance?: number;
+  status?: string;
+  statement_due?: number | null;
+  statement_date?: string | null;
+  statement_payment_status?: "PAID" | "PARTIAL" | "UNPAID" | "NO_DUE" | string | null;
+  statement_paid_amount?: number | null;
+  unbilled_spend?: number | null;
 };
 
 export type AccountsResponse = {
@@ -175,6 +181,22 @@ export interface CreditCardStatement {
   summary?: StatementSummary | null;
   sections?: StatementSection[];
   transactions?: StatementTransaction[];
+  payment_status?: "PAID" | "PARTIAL" | "UNPAID" | "NO_DUE" | string | null;
+  paid_amount?: number | null;
+  in_cycle_credits?: number | null;
+  matched_payments?: Array<{
+    transaction_id: string;
+    account_id?: string | null;
+    account_name?: string | null;
+    amount: number;
+    transaction_date: string;
+    direction: string;
+    description?: string | null;
+    merchant_raw?: string | null;
+    match_reason: string;
+    source_kind?: string | null;
+    reference_number?: string | null;
+  }>;
 }
 
 export interface PasswordProfile {
@@ -214,6 +236,11 @@ export type Subscription = {
   next_billing_date: string | null;
   status: string;
   annual_cost: number;
+  expected_day?: number | null;
+  paid_in_period?: boolean;
+  paid_date?: string | null;
+  paid_amount?: number | null;
+  last_paid_date?: string | null;
 };
 
 export type Bill = {
@@ -223,6 +250,11 @@ export type Bill = {
   due_date: string | null;
   frequency: string;
   status: string;
+  expected_day?: number | null;
+  paid_in_period?: boolean;
+  paid_date?: string | null;
+  paid_amount?: number | null;
+  last_paid_date?: string | null;
 };
 
 export interface AISuggestion {
@@ -368,6 +400,11 @@ export type Overview = {
     spent: number;
     count?: number;
   }>;
+  prev_daily_spending?: Array<{
+    date: string;
+    spent: number;
+    count?: number;
+  }>;
   top_merchants: Array<{
     merchant: string;
     total: number;
@@ -507,6 +544,9 @@ export interface SystemStatus {
     database_path: string;
     gmail_enabled: boolean;
     scheduler_enabled: boolean;
+    scheduler_interval_minutes?: number;
+    gmail_auto_sync_enabled?: boolean;
+    gmail_auto_sync_interval_minutes?: number;
     allow_external_ai: boolean;
     ai_enabled?: boolean;
     ai_provider?: string;
@@ -530,6 +570,9 @@ export interface SystemStatus {
 
 export type GmailStatus = {
   enabled: boolean;
+  auto_sync_enabled?: boolean;
+  auto_sync_preference?: boolean;
+  auto_sync_interval_minutes?: number;
   connected: boolean;
   credentials_file: string;
   credentials_file_present: boolean;
@@ -618,9 +661,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     authHeaders["Authorization"] = `Bearer ${token}`;
   }
   const response = await fetch(path, {
+    ...init,
     credentials: "include",
     headers: { Accept: "application/json", ...authHeaders, ...(init?.headers ?? {}) },
-    ...init,
   });
   if (!response.ok) {
     let detail = `${response.status} ${response.statusText}`;
@@ -857,6 +900,17 @@ export const api = {
     const suffix = qs.toString() ? `?${qs}` : "";
     return request<IngestionResult>(`/api/gmail/sync${suffix}`, { method: "POST" });
   },
+  setGmailAutoSync: (enabled: boolean) =>
+    request<{
+      auto_sync_enabled: boolean;
+      auto_sync_preference: boolean;
+      auto_sync_interval_minutes: number;
+      scheduler_enabled: boolean;
+    }>("/api/gmail/auto-sync", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
   fetchGmailMessage: (messageId: string) =>
     request<GmailMessageView>(`/api/gmail/messages/${encodeURIComponent(messageId)}`),
   categories: () => request<{ items: CategoryTree[] }>("/api/categories"),
@@ -924,7 +978,13 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ merchant_ids, canonical_name }),
     }),
-  getRecurring: () => request<{ subscriptions: Subscription[], bills: Bill[], detected: any[] }>("/api/recurring"),
+  getRecurring: (year?: number, month?: number) => {
+    const qs = new URLSearchParams();
+    if (year != null) qs.set("year", String(year));
+    if (month != null) qs.set("month", String(month));
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return request<{ subscriptions: Subscription[]; bills: Bill[]; detected: any[] }>(`/api/recurring${suffix}`);
+  },
   createSubscription: (data: Partial<Subscription> & { transaction_id?: string }) =>
     request<{ id: string; subscription_id: string }>("/api/recurring/subscriptions", {
       method: "POST",
@@ -1016,6 +1076,11 @@ export const api = {
     `/api/statements/${id}/file/unlocked${download ? "?download=true" : ""}`,
   reExtractStatement: (id: string) =>
     request<CreditCardStatement>(`/api/statements/${id}/re-extract`, { method: "POST" }),
+  flagNotAStatement: (id: string) =>
+    request<{ success: boolean; id: string; status: string; statement: CreditCardStatement }>(
+      `/api/statements/${id}/not-a-statement`,
+      { method: "POST" }
+    ),
   batchExtractStatements: (limit: number = 100) =>
     request<{
       success: boolean;
@@ -1255,6 +1320,14 @@ export const api = {
         primary_source: string;
         duplicate_source: string;
         time_diff_seconds: number;
+        primary_category?: string | null;
+        primary_subcategory?: string | null;
+        primary_needs_review?: boolean;
+        primary_account?: string | null;
+        duplicate_category?: string | null;
+        duplicate_subcategory?: string | null;
+        duplicate_needs_review?: boolean;
+        duplicate_account?: string | null;
       }>
     >(`/api/intelligence/duplicates?lookback_days=${lookbackDays}`),
   mergeDuplicate: (primaryId: string, duplicateId: string) =>

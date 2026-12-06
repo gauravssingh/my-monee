@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { NavLink } from "react-router-dom";
 import { api, type Merchant } from "../api";
 import { formatMoney } from "../format";
 import MerchantDetailsModal from "../components/MerchantDetailsModal";
 import SortHeader from "../components/SortHeader";
 import PageHeader from "../components/common/PageHeader";
+import SurfaceCard from "../components/common/SurfaceCard";
+import MetricCard from "../components/common/MetricCard";
+import EmptyState from "../components/common/EmptyState";
 import { useToast } from "../hooks/useToast";
 
 type SortField = "lifetime" | "30day" | "merchant" | "txcount";
@@ -132,7 +136,19 @@ export default function MerchantsPage() {
   if (loading && merchants.length === 0) return <div className="empty">Loading merchants...</div>;
 
   return (
-    <>
+    <div className="merchants-page-container" style={{ width: "100%", animation: "rise 0.3s ease both" }}>
+      <div className="subpage-pill-strip" role="navigation" aria-label="Cash flow views">
+        <NavLink to="/categories" className="subpage-pill-link">
+          Categories Deep Dive
+        </NavLink>
+        <NavLink to="/recurring" className="subpage-pill-link">
+          Recurring &amp; Subscriptions
+        </NavLink>
+        <NavLink to="/merchants" className="subpage-pill-link">
+          Merchants
+        </NavLink>
+      </div>
+
       <PageHeader
         title="Merchants"
         subtitle={
@@ -145,43 +161,33 @@ export default function MerchantsPage() {
       />
 
       {/* Summary KPI Cards */}
-      <section className="metrics" style={{ marginBottom: 24, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px" }}>
-        <article className="panel metric" style={{ padding: "16px" }}>
-          <div className="metric-label" style={{ fontSize: "0.78rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "6px", fontWeight: 600 }}>
-            Tracked Merchants
-          </div>
-          <div className="metric-value" style={{ fontSize: "1.7rem", fontWeight: 700 }}>
-            {merchants.length}
-          </div>
-          <div className="metric-hint" style={{ fontSize: "0.8125rem", color: "var(--ink-muted)", marginTop: "4px" }}>
-            {merchants.length} normalized entities
-          </div>
-        </article>
-
-        <article className="panel metric" style={{ padding: "16px" }}>
-          <div className="metric-label" style={{ fontSize: "0.78rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "6px", fontWeight: 600 }}>
-            Last 30 Days
-          </div>
-          <div className="metric-value" style={{ fontSize: "1.7rem", fontWeight: 700, color: "var(--ink)" }}>
-            {formatMoney(totalSpendLast30d, "INR")}
-          </div>
-          <div className="metric-hint" style={{ fontSize: "0.8125rem", color: "var(--ink-muted)", marginTop: "4px" }}>
-            Past 30 days active spend
-          </div>
-        </article>
-
-        <article className="panel metric" style={{ padding: "16px" }}>
-          <div className="metric-label" style={{ fontSize: "0.78rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "6px", fontWeight: 600 }}>
-            Lifetime Spend
-          </div>
-          <div className="metric-value" style={{ fontSize: "1.7rem", fontWeight: 700, color: "var(--ink)" }}>
-            {formatMoney(totalSpendOverall, "INR")}
-          </div>
-          <div className="metric-hint" style={{ fontSize: "0.8125rem", color: "var(--ink-muted)", marginTop: "4px" }}>
-            Lifetime recorded debit volume
-          </div>
-        </article>
-      </section>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+          gap: 16,
+          marginBottom: 24,
+        }}
+      >
+        <MetricCard
+          label="Tracked Merchants"
+          value={merchants.length}
+          hint={`${merchants.length} normalized entities`}
+          valueColor="var(--accent-teal)"
+        />
+        <MetricCard
+          label="Last 30 Days"
+          value={formatMoney(totalSpendLast30d, "INR")}
+          hint="Past 30 days active spend"
+          valueColor="var(--accent-orange)"
+        />
+        <MetricCard
+          label="Lifetime Spend"
+          value={formatMoney(totalSpendOverall, "INR")}
+          hint="Lifetime recorded debit volume"
+          variant="hero"
+        />
+      </div>
 
       {selectedIds.size > 0 && (
         <div className="review-action-bar" role="region" aria-label="Merge merchants">
@@ -205,11 +211,11 @@ export default function MerchantsPage() {
         </div>
       )}
 
-      <div className="section table-wrap">
+      <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
           <div>
-            <h2 style={{ margin: 0 }}>Merchant Registry</h2>
-            <div style={{ fontSize: "0.82rem", color: "var(--ink-muted)", marginTop: 2 }}>
+            <h2 className="card-title">Merchant Registry</h2>
+            <div className="card-subtitle">
               {filteredAndSortedMerchants.length} {filteredAndSortedMerchants.length === 1 ? "merchant" : "merchants"} found
             </div>
           </div>
@@ -222,9 +228,16 @@ export default function MerchantsPage() {
           />
         </div>
 
-        {/* Desktop Table View (>= 768px) */}
-        <div className="tx-table-desktop">
-          <table style={{ marginTop: 8 }}>
+        {filteredAndSortedMerchants.length === 0 ? (
+          <EmptyState
+            title="No merchants found"
+            description={searchQuery ? `No merchants matching '${searchQuery}'. Try another query.` : "No merchants registered in ledger yet."}
+          />
+        ) : (
+          <SurfaceCard padding="none" style={{ overflow: "hidden" }}>
+            {/* Desktop Table View (>= 768px) with internal scrolling and sticky headers */}
+            <div className="tx-table-desktop table-scroll-container table-scroll-with-metrics">
+          <table>
             <thead>
               <tr>
                 <th className="col-check" style={{ width: 36 }} />
@@ -457,11 +470,11 @@ export default function MerchantsPage() {
             justifyContent: "space-between",
             alignItems: "center",
             gap: 12,
-            marginTop: 14,
-            padding: "10px 14px",
+            marginTop: 0,
+            padding: "12px 18px",
             background: "var(--surface)",
-            border: "1px solid var(--line)",
-            borderRadius: "var(--radius-sm)",
+            borderTop: "1px solid var(--border)",
+            borderRadius: "0 0 var(--radius-md) var(--radius-md)",
             fontSize: "0.85rem",
             flexWrap: "wrap",
           }}
@@ -535,13 +548,15 @@ export default function MerchantsPage() {
             </button>
           </div>
         </div>
-      </div>
+        </SurfaceCard>
+        )}
+      </SurfaceCard>
 
       <MerchantDetailsModal
         merchantId={detailsMerchant?.id ?? null}
         merchantName={detailsMerchant?.name ?? ""}
         onClose={() => setDetailsMerchant(null)}
       />
-    </>
+    </div>
   );
 }

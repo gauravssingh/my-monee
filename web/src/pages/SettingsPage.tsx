@@ -11,6 +11,7 @@ import GmailSettings from "../components/settings/GmailSettings";
 import SettingsNav, { SETTINGS_TAB_IDS, type SettingsTabId } from "../components/settings/SettingsNav";
 import SystemSettings from "../components/settings/SystemSettings";
 import PageHeader from "../components/common/PageHeader";
+import SurfaceCard from "../components/common/SurfaceCard";
 
 export default function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -71,7 +72,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="settings-page-wrapper" style={{ animation: "rise 0.3s ease both" }}>
+    <div className="settings-page-wrapper" style={{ animation: "rise 0.3s ease both", width: "100%" }}>
       {/* Page Header */}
       <PageHeader
         title="Settings"
@@ -82,23 +83,25 @@ export default function SettingsPage() {
       <SettingsNav activeTab={activeTab} onTabChange={handleTabChange} />
 
       {/* Tab Content Panels */}
-      <div className="settings-content-area" role="tabpanel" id={`settings-tabpanel-${activeTab}`}>
-        {activeTab === "general" && <GeneralSettings status={status} />}
-        {activeTab === "gmail" && (
-          <GmailSettings
-            status={status}
-            gmail={gmail}
-            loading={loading}
-            onRefresh={refresh}
-            onShowToast={showToast}
-          />
-        )}
-        {activeTab === "categories" && <CategorySettings />}
-        {activeTab === "rules" && <ClassificationRulesSettings />}
-        {activeTab === "ai" && <AISettings status={status} />}
-        {activeTab === "data" && <DataStorageSettings status={status} onShowToast={showToast} />}
-        {activeTab === "system" && <SystemSettings status={status} />}
-      </div>
+      <SurfaceCard variant="standard" padding="lg" style={{ marginTop: 20 }}>
+        <div className="settings-content-area" role="tabpanel" id={`settings-tabpanel-${activeTab}`}>
+          {activeTab === "general" && <GeneralSettings status={status} />}
+          {activeTab === "gmail" && (
+            <GmailSettings
+              status={status}
+              gmail={gmail}
+              loading={loading}
+              onRefresh={refresh}
+              onShowToast={showToast}
+            />
+          )}
+          {activeTab === "categories" && <CategorySettings />}
+          {activeTab === "rules" && <ClassificationRulesSettings />}
+          {activeTab === "ai" && <AISettings status={status} />}
+          {activeTab === "data" && <DataStorageSettings status={status} onShowToast={showToast} />}
+          {activeTab === "system" && <SystemSettings status={status} />}
+        </div>
+      </SurfaceCard>
     </div>
   );
 }

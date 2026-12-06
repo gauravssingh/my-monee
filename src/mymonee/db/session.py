@@ -29,7 +29,7 @@ def _configure_sqlite(engine: Engine) -> None:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA busy_timeout=30000")
         cursor.execute("PRAGMA cache_size=-64000")
         cursor.execute("PRAGMA mmap_size=268435456")
         cursor.execute("PRAGMA temp_store=MEMORY")
@@ -75,6 +75,7 @@ def init_engine(settings: Settings | None = None) -> Engine:
         _sqlite_url(db_path),
         echo=settings.database.echo,
         future=True,
+        connect_args={"timeout": 30.0},
         # SQLite is a local file: opening a connection is cheap, and the default
         # QueuePool (5 + 10 overflow) starves the API when slow work — AI
         # classification, Gmail fetches — holds sessions for tens of seconds.

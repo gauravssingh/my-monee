@@ -41,7 +41,7 @@ from mymonee.parsers.bootstrap import bootstrap_parsers
 from mymonee.services.auth import invalidate_auth_cache, is_auth_configured, verify_session_token
 
 from contextlib import asynccontextmanager
-from mymonee.scheduler.worker import get_scheduler
+from mymonee.scheduler.worker import BackgroundScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Startup
         scheduler = None
         if settings.scheduler.enabled:
-            scheduler = get_scheduler(settings)
+            scheduler = BackgroundScheduler(settings)
+            app.state.scheduler = scheduler
             await scheduler.start()
         yield
         # Graceful Shutdown on SIGTERM

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -175,16 +176,26 @@ def detect_statement_type(sender: str, subject: str, body: str = "") -> str:
     ):
         return "CREDIT_CARD"
 
-    # 3. General Bank Account subjects/senders
-    if re.search(
-        r"money\s*quotient|bank\s*statement|account\s*statement|savings\s*account|current\s*account|casa|for\s*x{3,}\d{4}",
-        subject_lower,
+    # 3. General Bank Account subjects/senders (including ICICI monthly statements)
+    if (
+        "estatements.icicibank.com" in sender_lower
+        or "estatement@icicibank" in sender_lower
+        or "estatements@icicibank" in sender_lower
+        or re.search(
+            r"money\s*quotient|bank\s*statement|account\s*statement|savings\s*(?:account|a/c)|"
+            r"current\s*(?:account|a/c)|casa|for\s*x{3,}\d{4}|icici\s*bank\s*statement",
+            subject_lower,
+        )
     ):
         return "BANK_ACCOUNT"
 
     # 4. Content fallback
     body_lower = (body or "").lower()
-    if re.search(r"money\s*quotient|savings\s*account|current\s*account|account\s*statement", body_lower):
+    if re.search(
+        r"money\s*quotient|savings\s*(?:account|a/c)|current\s*(?:account|a/c)|"
+        r"account\s*statement|statement\s*of\s*transactions\s*in\s*savings",
+        body_lower,
+    ):
         return "BANK_ACCOUNT"
     if "credit card" in body_lower or "scapia card" in body_lower or "sbicard" in body_lower:
         return "CREDIT_CARD"
@@ -306,7 +317,10 @@ def extract_statement_metadata(
     received_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Extract statement_period, statement_date, payment_due_date, and total_amount_due from email content."""
-    combined_body = f"{snippet} {body[:2500]}".strip()
+    raw_combined = f"{snippet} {body[:2500]}".strip()
+    combined_body = re.sub(
+        r"[\u200b-\u200f\u202a-\u202e\ufeff]+", " ", html_lib.unescape(raw_combined)
+    )
     months_re = "|".join(MONTH_NAMES.keys())
 
     period_start: datetime | None = None
@@ -357,8 +371,10 @@ def extract_statement_metadata(
         due_date = parse_date_str(due_date_match.group(1))
 
     # 4. Look for Total Amount Due in body/snippet
+    # Require at least one comma in the comma-grouped branch so unformatted 6-digit amounts
+    # like "204391.00" do not get truncated to "204" before reaching the plain-digits branch.
     amount_match = re.search(
-        r"(?:total\s*amount\s*due|total\s*due|amount\s*due|amt\s*due)\s*[:\-]?\s*(?:(?:inr|rs\.?|₹)\s*)?([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?)",
+        r"(?:total\s*amount\s*due|total\s*due|amount\s*due|amt\s*due)\s*[:\-]?\s*(?:(?:inr|rs\.?|₹)\s*)?([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)",
         combined_body,
         re.IGNORECASE,
     )
@@ -404,6 +420,10 @@ EXCLUDED_STATEMENT_PATTERNS = [
     r"eforex@axisbank\.com",
     r"eforex",
     r"forex\s*card",
+    r"inward\s*realisation",
+    r"inward\s*remittance",
+    r"remittance\s*advice",
+    r"efirc",
 ]
 
 

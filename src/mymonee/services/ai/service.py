@@ -169,6 +169,10 @@ def get_ai_suggestion(
     valid_subcategories_map = {
         sub["id"]: (c["id"], sub["name"]) for c in categories for sub in c.get("subcategories", [])
     }
+    tx_id = tx.id
+    # Release the SQLite read snapshot before blocking on the external AI HTTP call;
+    # otherwise any concurrent write during the request causes SQLITE_BUSY_SNAPSHOT.
+    session.rollback()
 
     # 3. Call configured AI provider
     provider = get_ai_provider(settings)
@@ -182,7 +186,7 @@ def get_ai_suggestion(
             model=model_name,
             prompt_version=PROMPT_VERSION,
             source_type="transaction",
-            source_id=tx.id,
+            source_id=tx_id,
             input_hash=input_hash,
             input_metadata=context.model_dump(),
             output_json=None,
@@ -209,7 +213,7 @@ def get_ai_suggestion(
             model=model_name,
             prompt_version=PROMPT_VERSION,
             source_type="transaction",
-            source_id=tx.id,
+            source_id=tx_id,
             input_hash=input_hash,
             input_metadata=context.model_dump(),
             output_json=result.model_dump(),
@@ -230,7 +234,7 @@ def get_ai_suggestion(
                 model=model_name,
                 prompt_version=PROMPT_VERSION,
                 source_type="transaction",
-                source_id=tx.id,
+                source_id=tx_id,
                 input_hash=input_hash,
                 input_metadata=context.model_dump(),
                 output_json=result.model_dump(),
@@ -251,7 +255,7 @@ def get_ai_suggestion(
                 model=model_name,
                 prompt_version=PROMPT_VERSION,
                 source_type="transaction",
-                source_id=tx.id,
+                source_id=tx_id,
                 input_hash=input_hash,
                 input_metadata=context.model_dump(),
                 output_json=result.model_dump(),
@@ -271,7 +275,7 @@ def get_ai_suggestion(
         model=actual_model,
         prompt_version=PROMPT_VERSION,
         source_type="transaction",
-        source_id=tx.id,
+        source_id=tx_id,
         input_hash=input_hash,
         input_metadata=context.model_dump(),
         output_json=result.model_dump(),
@@ -287,7 +291,7 @@ def get_ai_suggestion(
     sub_name = valid_subcategories_map[subcategory_id][1] if subcategory_id else None
 
     return AISuggestionResponse(
-        transaction_id=tx.id,
+        transaction_id=tx_id,
         category_id=category_id,
         subcategory_id=subcategory_id,
         category_name=cat_name,

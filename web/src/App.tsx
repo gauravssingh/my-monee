@@ -1,7 +1,9 @@
-import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import LockScreen from "./components/LockScreen";
+import CommandPaletteModal from "./components/CommandPaletteModal";
 import { api } from "./api";
+import { useTheme } from "./hooks/useTheme";
 import { useToast } from "./hooks/useToast";
 
 const OverviewPage = lazy(() => import("./pages/OverviewPage"));
@@ -91,11 +93,63 @@ function SyncNavButton({ syncing, onSync, className = "" }: SyncNavButtonProps) 
 
 export default function App() {
   const { showToast } = useToast();
+  const { theme, setTheme } = useTheme();
+  const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [authConfigured, setAuthConfigured] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [needsReviewCount, setNeedsReviewCount] = useState(0);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  const resolvedIsDark =
+    theme === "dark" ||
+    (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+  const toggleTheme = () => {
+    setTheme(resolvedIsDark ? "light" : "dark");
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdkOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  useEffect(() => {
+    setProfileOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const loadReviewCount = () => {
+      api
+        .overview()
+        .then((o) => setNeedsReviewCount(o.review?.needs_review_count ?? 0))
+        .catch(() => {});
+    };
+    loadReviewCount();
+    window.addEventListener("mymonee:sync-completed", loadReviewCount);
+    return () => window.removeEventListener("mymonee:sync-completed", loadReviewCount);
+  }, [authenticated]);
 
   const handleIncrementalSync = async () => {
     if (syncing) return;
@@ -167,140 +221,114 @@ export default function App() {
     );
   }
 
+  const path = location.pathname;
+  const isHomeActive = path === "/";
+  const isTransactionsActive = path === "/transactions" || path === "/review" || path === "/data-issues";
+  const isCashFlowActive =
+    path === "/categories" ||
+    path.startsWith("/analytics") ||
+    path === "/recurring" ||
+    path === "/merchants";
+  const isBanksActive = path === "/accounts" || path === "/statements";
+
   return (
     <div className="app-layout">
-      {/* Desktop Persistent Navigation Rail */}
-      <aside className="app-sidebar" aria-label="Main Navigation">
-        <div className="sidebar-header">
-          <NavLink to="/" className="sidebar-brand">
-            <img
-              src="/logo.png"
-              alt="MyMonee Logo"
-              className="sidebar-brand-logo"
-            />
-            <div className="sidebar-brand-text">
-              <div className="sidebar-brand-title">MyMonee</div>
-              <span className="sidebar-brand-tagline">.. my finances</span>
-            </div>
-          </NavLink>
-        </div>
+      {/* Desktop Top Navigation Bar (Fold-style Pill Shell) */}
+      <header className="desktop-topbar" aria-label="Main Navigation">
+        <div className="desktop-topbar-inner">
+          <div className="desktop-topbar-left">
+            <NavLink to="/" className="desktop-brand-btn" title="MyMonee Home">
+              <img src="/logo.png" alt="MyMonee Logo" />
+            </NavLink>
 
-        <nav className="sidebar-nav">
-          <div className="sidebar-section-title">Workspace</div>
-          <NavLink to="/" end className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect width="7" height="9" x="3" y="3" rx="1" />
-              <rect width="7" height="5" x="14" y="3" rx="1" />
-              <rect width="7" height="9" x="14" y="12" rx="1" />
-              <rect width="7" height="5" x="3" y="16" rx="1" />
-            </svg>
-            <span>Overview</span>
-          </NavLink>
-          <NavLink to="/transactions" className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
-              <line x1="8" y1="8" x2="16" y2="8" />
-              <line x1="8" y1="12" x2="16" y2="12" />
-              <line x1="8" y1="16" x2="12" y2="16" />
-            </svg>
-            <span>Classified</span>
-          </NavLink>
-          <NavLink to="/review" className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-              <line x1="12" y1="9" x2="12" y2="13" />
-              <line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
-            <span>Needs Review</span>
-          </NavLink>
-          <NavLink to="/data-issues" className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-              <line x1="4" y1="22" x2="4" y2="15" />
-            </svg>
-            <span>Data Issues</span>
-          </NavLink>
-
-          <div className="sidebar-section-title">Analysis</div>
-          <NavLink to="/categories" className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21.21 15.89A10 10 0 1 1 8 2.83" />
-              <path d="M22 12A10 10 0 0 0 12 2v10z" />
-            </svg>
-            <span>Categories Deep Dive</span>
-          </NavLink>
-          <NavLink to="/recurring" className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m17 2 4 4-4 4" />
-              <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
-              <path d="m7 22-4-4 4-4" />
-              <path d="M21 13v1a4 4 0 0 1-4 4H3" />
-            </svg>
-            <span>Recurring &amp; Subs</span>
-          </NavLink>
-
-          <div className="sidebar-section-title">Management</div>
-          <NavLink to="/accounts" className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect width="20" height="14" x="2" y="5" rx="2" />
-              <line x1="2" y1="10" x2="22" y2="10" />
-            </svg>
-            <span>Accounts</span>
-          </NavLink>
-          <NavLink to="/merchants" className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7" />
-              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
-              <path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4" />
-              <path d="M2 7h20" />
-            </svg>
-            <span>Merchants</span>
-          </NavLink>
-          <NavLink to="/settings" className="sidebar-nav-item">
-            <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-            <span>Settings</span>
-          </NavLink>
-        </nav>
-
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            className="sidebar-action-btn"
-            disabled={syncing}
-            onClick={() => void handleIncrementalSync()}
-            title="Incremental Gmail Sync"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className={`sidebar-nav-icon ${syncing ? "spin" : ""}`}
-              aria-hidden="true"
-            >
-              <polyline points="23 4 23 10 17 10" />
-              <polyline points="1 20 1 14 7 14" />
-              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-            </svg>
-            <span>{syncing ? "Syncing Gmail…" : "Sync Gmail"}</span>
-          </button>
-          {authConfigured && (
+            {/* Light / Dark Theme Pill Switch */}
             <button
               type="button"
-              className="sidebar-action-btn danger-action"
-              onClick={() => void handleLogout()}
-              title="Lock Current Session"
+              className="theme-switch-pill"
+              onClick={toggleTheme}
+              title={resolvedIsDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              aria-label="Toggle light or dark mode"
+            >
+              <span className={`theme-switch-knob ${resolvedIsDark ? "active" : ""}`}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                </svg>
+              </span>
+              <span className={`theme-switch-knob ${!resolvedIsDark ? "active" : ""}`}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              </span>
+            </button>
+
+            {/* Cmd + K Search Trigger */}
+            <button
+              type="button"
+              className="topbar-search-trigger"
+              onClick={() => setCmdkOpen(true)}
+              aria-label="Search anything (Command+K)"
+            >
+              <span className="topbar-search-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+                <span>Search anything</span>
+              </span>
+              <span className="topbar-kbd-group">
+                <span className="topbar-kbd">cmd</span>
+                <span className="topbar-kbd">k</span>
+              </span>
+            </button>
+          </div>
+
+          <div className="desktop-topbar-right">
+            <nav className="desktop-pill-nav" aria-label="Primary Sections">
+              <NavLink to="/" end className={`desktop-pill-link ${isHomeActive ? "active" : ""}`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+                  <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <span>Home</span>
+              </NavLink>
+              <NavLink to="/transactions" className={`desktop-pill-link ${isTransactionsActive ? "active" : ""}`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                  <path d="M8 8h8M8 12h8M8 16h5" />
+                </svg>
+                <span>Transactions</span>
+                {needsReviewCount > 0 && <span className="desktop-pill-badge">{needsReviewCount}</span>}
+              </NavLink>
+              <NavLink to="/categories" className={`desktop-pill-link ${isCashFlowActive ? "active" : ""}`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 3v18h18" />
+                  <path d="m19 9-5 5-4-4-3 3" />
+                </svg>
+                <span>Cash Flow</span>
+              </NavLink>
+              <NavLink to="/accounts" className={`desktop-pill-link ${isBanksActive ? "active" : ""}`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="3" x2="21" y1="22" y2="22" />
+                  <line x1="6" x2="6" y1="18" y2="11" />
+                  <line x1="10" x2="10" y1="18" y2="11" />
+                  <line x1="14" x2="14" y1="18" y2="11" />
+                  <line x1="18" x2="18" y1="18" y2="11" />
+                  <polygon points="12 2 20 7 4 7" />
+                </svg>
+                <span>Banks</span>
+              </NavLink>
+            </nav>
+
+            <button
+              type="button"
+              className="topbar-icon-square"
+              disabled={syncing}
+              onClick={() => void handleIncrementalSync()}
+              title={syncing ? "Syncing Gmail…" : "Sync Gmail"}
+              aria-label="Sync Gmail"
             >
               <svg
-                xmlns="http://www.w3.org/2000/svg"
                 width="16"
                 height="16"
                 viewBox="0 0 24 24"
@@ -309,17 +337,83 @@ export default function App() {
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                className="sidebar-nav-icon"
+                className={syncing ? "spin" : ""}
                 aria-hidden="true"
               >
-                <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                <polyline points="23 4 23 10 17 10" />
+                <polyline points="1 20 1 14 7 14" />
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
               </svg>
-              <span>Lock Session</span>
             </button>
-          )}
+
+            <div className="topbar-popover-wrap" ref={profileRef}>
+              <button
+                type="button"
+                className="topbar-icon-square"
+                style={{ borderRadius: "50%" }}
+                onClick={() => setProfileOpen((v) => !v)}
+                title="Settings & Profile"
+                aria-label="Open settings and profile menu"
+                aria-expanded={profileOpen}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M20 21a8 8 0 0 0-16 0" />
+                </svg>
+              </button>
+
+              {profileOpen && (
+                <div className="topbar-popover-menu right" role="menu">
+                  <div className="topbar-popover-section">MyMonee Local</div>
+                  <NavLink to="/settings" className="topbar-popover-item">
+                    <span>Settings &amp; Gmail</span>
+                  </NavLink>
+                  <button
+                    type="button"
+                    className="topbar-popover-item"
+                    disabled={syncing}
+                    onClick={() => {
+                      setProfileOpen(false);
+                      void handleIncrementalSync();
+                    }}
+                  >
+                    <span>{syncing ? "Syncing Gmail…" : "Sync Gmail Now"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="topbar-popover-item"
+                    onClick={toggleTheme}
+                  >
+                    <span>Appearance: {resolvedIsDark ? "Dark" : "Light"}</span>
+                  </button>
+                  {authConfigured && (
+                    <>
+                      <div className="topbar-popover-divider" />
+                      <button
+                        type="button"
+                        className="topbar-popover-item danger"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          void handleLogout();
+                        }}
+                      >
+                        <span>Lock Session</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-      </aside>
+      </header>
+
+      <CommandPaletteModal
+        open={cmdkOpen}
+        onClose={() => setCmdkOpen(false)}
+        onSync={() => void handleIncrementalSync()}
+        onToggleTheme={toggleTheme}
+      />
 
       {/* Main Viewport */}
       <div className="app-main-viewport">
@@ -374,7 +468,7 @@ export default function App() {
               <div className="mobile-drawer-header">
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <img src="/logo.png" alt="MyMonee" style={{ width: 28, height: 28, borderRadius: 6 }} />
-                  <strong style={{ fontSize: "1.1rem", fontFamily: "var(--font-body)", fontWeight: 750 }}>MyMonee</strong>
+                  <strong style={{ fontSize: "1.1rem", fontFamily: "var(--font-display)", fontWeight: 700 }}>MyMonee</strong>
                 </div>
                 <button
                   type="button"
@@ -387,7 +481,7 @@ export default function App() {
               </div>
               <nav className="mobile-drawer-nav">
                 <NavLink to="/" end onClick={() => setMobileMenuOpen(false)}>
-                  Overview
+                  Home
                 </NavLink>
                 <div className="mobile-drawer-section-title">Transactions</div>
                 <NavLink to="/transactions" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
@@ -399,22 +493,26 @@ export default function App() {
                 <NavLink to="/data-issues" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
                   Data Issues
                 </NavLink>
-                <div className="mobile-drawer-section-title">Analysis</div>
-                <NavLink to="/categories" onClick={() => setMobileMenuOpen(false)}>
+                <div className="mobile-drawer-section-title">Cash Flow</div>
+                <NavLink to="/categories" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
                   Categories Deep Dive
                 </NavLink>
                 <NavLink to="/recurring" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
                   Recurring &amp; Subscriptions
                 </NavLink>
-                <div className="mobile-drawer-section-title">Management</div>
-                <NavLink to="/accounts" onClick={() => setMobileMenuOpen(false)}>
-                  Accounts
-                </NavLink>
-                <NavLink to="/merchants" onClick={() => setMobileMenuOpen(false)}>
+                <NavLink to="/merchants" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
                   Merchants
                 </NavLink>
-                <NavLink to="/settings" onClick={() => setMobileMenuOpen(false)}>
-                  Settings
+                <div className="mobile-drawer-section-title">Banks</div>
+                <NavLink to="/accounts" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Accounts
+                </NavLink>
+                <NavLink to="/statements" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Statements Vault
+                </NavLink>
+                <div className="mobile-drawer-section-title">System</div>
+                <NavLink to="/settings" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Settings &amp; Gmail
                 </NavLink>
               </nav>
               <div className="mobile-drawer-footer">

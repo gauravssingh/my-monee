@@ -93,6 +93,28 @@ export default function GmailSettings({
     }
   }
 
+  const autoSyncPreference = gmail.auto_sync_preference ?? gmail.auto_sync_enabled ?? false;
+  const autoSyncIntervalMinutes = gmail.auto_sync_interval_minutes ?? 60;
+
+  async function toggleAutoSync() {
+    const nextEnabled = !autoSyncPreference;
+    setBusy("autosync");
+    try {
+      const res = await api.setGmailAutoSync(nextEnabled);
+      onShowToast(
+        res.auto_sync_enabled
+          ? `Hourly Gmail auto-refresh enabled (every ${res.auto_sync_interval_minutes} min)`
+          : "Hourly Gmail auto-refresh paused",
+        "success"
+      );
+      await onRefresh();
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : "Failed to update auto-refresh", "error");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -161,6 +183,14 @@ export default function GmailSettings({
           <div className="settings-meta-item">
             <span className="meta-label">Last Sync</span>
             <span className="meta-value">{formatDateTime(status.gmail.last_sync_at)}</span>
+          </div>
+          <div className="settings-meta-item">
+            <span className="meta-label">Auto Refresh</span>
+            <span className="meta-value">
+              {gmail.auto_sync_enabled
+                ? `Every ${gmail.auto_sync_interval_minutes ?? 60} min`
+                : "Disabled"}
+            </span>
           </div>
           <div className="settings-meta-item">
             <span className="meta-label">Sync Lookback</span>
@@ -254,6 +284,39 @@ export default function GmailSettings({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Automatic Sync Toggle */}
+      <div className="settings-card">
+        <div className="settings-row">
+          <div className="settings-row-info">
+            <div className="settings-row-label">Hourly Auto-Refresh</div>
+            <div className="settings-row-desc">
+              Automatically run an incremental Gmail sync every {autoSyncIntervalMinutes} minutes while the server is running.
+              {!status.app.scheduler_enabled && (
+                <span style={{ display: "block", marginTop: 4, color: "var(--warn)" }}>
+                  Background scheduler is disabled in configuration (`scheduler.enabled: false`).
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="settings-row-value">
+            <span className="meta-label" style={{ minWidth: 52, textAlign: "right" }}>
+              {autoSyncPreference ? "Enabled" : "Paused"}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoSyncPreference}
+              aria-label="Hourly Gmail Auto-Refresh"
+              className={`toggle-switch${autoSyncPreference ? " on" : ""}`}
+              disabled={isBusy || !gmail.enabled}
+              onClick={() => void toggleAutoSync()}
+            >
+              <span className="toggle-switch-thumb" />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* OAuth Client File Upload Section */}

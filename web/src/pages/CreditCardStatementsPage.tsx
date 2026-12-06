@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { NavLink } from "react-router-dom";
 import { api, type Account, type CreditCardStatement } from "../api";
 import { useToast } from "../hooks/useToast";
+import { formatMoney } from "../format";
 import { StatementDetailModal } from "../components/StatementDetailModal";
 import { UploadStatementModal } from "../components/UploadStatementModal";
 import { PasswordProfileModal } from "../components/PasswordProfileModal";
@@ -8,7 +10,10 @@ import { DownloadIcon } from "../components/DownloadIcon";
 import Badge from "../components/common/Badge";
 import PageHeader from "../components/common/PageHeader";
 import AccountBadge from "../components/common/AccountBadge";
-import { IconCheck, IconAlertTriangle, IconLock, IconSparkles } from "../components/common/Icons";
+import SurfaceCard from "../components/common/SurfaceCard";
+import MetricCard from "../components/common/MetricCard";
+import EmptyState from "../components/common/EmptyState";
+import { IconCheck, IconAlertTriangle, IconLock, IconSparkles, IconFileOff } from "../components/common/Icons";
 
 function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
@@ -60,6 +65,8 @@ export default function CreditCardStatementsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [discovering, setDiscovering] = useState(false);
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
+  const [confirmNotStatementTarget, setConfirmNotStatementTarget] = useState<CreditCardStatement | null>(null);
 
   // Filters
   const [selectedAccountId, setSelectedAccountId] = useState<string>("all");
@@ -83,7 +90,7 @@ export default function CreditCardStatementsPage() {
     setLoading(true);
     try {
       const [stmtsRes, accsRes] = await Promise.all([
-        api.statements({ limit: 200 }),
+        api.statements({ limit: 500 }),
         api.accounts(),
       ]);
       setStatements(stmtsRes.statements);
@@ -139,6 +146,24 @@ export default function CreditCardStatementsPage() {
     }
   };
 
+  const handleDismissNotStatement = async (stmt: CreditCardStatement) => {
+    setDismissingId(stmt.id);
+    try {
+      await api.flagNotAStatement(stmt.id);
+      setStatements((prev) => prev.filter((s) => s.id !== stmt.id));
+      if (selectedStatement?.id === stmt.id) {
+        setDetailModalOpen(false);
+        setSelectedStatement(null);
+      }
+      setConfirmNotStatementTarget(null);
+      showToast("Dismissed — flagged as not a statement", "success");
+    } catch (err: any) {
+      showToast(err.message || "Failed to dismiss entry", "error");
+    } finally {
+      setDismissingId(null);
+    }
+  };
+
   const filteredStatements = statements.filter((s) => {
     if (selectedAccountId !== "all" && s.account_id !== selectedAccountId) {
       return false;
@@ -174,8 +199,8 @@ export default function CreditCardStatementsPage() {
       const nameB = (b.account_name || b.issuer || "").toLowerCase();
       cmp = nameA.localeCompare(nameB);
     } else if (sortField === "received") {
-      const recA = a.email_received_at || a.discovered_at || a.created_at || "";
-      const recB = b.email_received_at || b.discovered_at || b.created_at || "";
+      const recA = a.email_received_at || a.statement_date || a.discovered_at || a.created_at || "";
+      const recB = b.email_received_at || b.statement_date || b.discovered_at || b.created_at || "";
       cmp = recA.localeCompare(recB);
     } else if (sortField === "period") {
       const dateA = a.statement_period_start || a.statement_period_end || "";
@@ -196,7 +221,16 @@ export default function CreditCardStatementsPage() {
 
 
   return (
-    <>
+    <div className="statements-page-container" style={{ width: "100%", animation: "rise 0.3s ease both" }}>
+      <div className="subpage-pill-strip" role="navigation" aria-label="Bank views">
+        <NavLink to="/accounts" className="subpage-pill-link">
+          Accounts
+        </NavLink>
+        <NavLink to="/statements" className="subpage-pill-link">
+          Statements Vault
+        </NavLink>
+      </div>
+
       <PageHeader
         title="Statements Vault"
         subtitle="Discover, unlock, and manage immutable bank and credit card statement PDFs."
@@ -246,106 +280,61 @@ export default function CreditCardStatementsPage() {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
           gap: 14,
           marginBottom: 24,
         }}
       >
-        <div
+        <MetricCard
+          label="Total Statements"
+          value={statements.length}
+          hint="Click to view all statements"
           onClick={() => setSelectedStatus("all")}
-          style={{
-            background: "var(--surface)",
-            border: selectedStatus === "all" ? "2px solid var(--accent)" : "1px solid var(--line)",
-            borderRadius: "var(--radius-md)",
-            padding: "14px 18px",
-            cursor: "pointer",
-            transition: "all 0.15s ease",
-          }}
-          title="Click to view all statements"
-        >
-          <div style={{ fontSize: "0.72rem", textTransform: "uppercase", color: "var(--ink-muted)", fontWeight: 600 }}>Total Statements</div>
-          <div style={{ fontSize: "1.5rem", fontWeight: 700, marginTop: 4 }}>{statements.length}</div>
-        </div>
+          variant={selectedStatus === "all" ? "hero" : "standard"}
+        />
 
-        <div
+        <MetricCard
+          label="Extracted & Validated"
+          value={extractedCount}
+          hint="Parsed into ledger"
+          valueColor="var(--accent-teal)"
           onClick={() => setSelectedStatus(selectedStatus === "EXTRACTED" ? "all" : "EXTRACTED")}
-          style={{
-            background: "var(--surface)",
-            border: selectedStatus === "EXTRACTED" ? "2px solid var(--credit)" : "1px solid var(--line)",
-            borderRadius: "var(--radius-md)",
-            padding: "14px 18px",
-            cursor: "pointer",
-            transition: "all 0.15s ease",
-          }}
-          title="Click to filter statements that are successfully extracted & validated"
-        >
-          <div style={{ fontSize: "0.72rem", textTransform: "uppercase", color: "var(--ink-muted)", fontWeight: 600 }}>Extracted & Validated</div>
-          <div style={{ fontSize: "1.5rem", fontWeight: 700, marginTop: 4, color: "var(--credit)" }}>{extractedCount}</div>
-        </div>
+          variant={selectedStatus === "EXTRACTED" ? "hero" : "standard"}
+        />
 
-        <div
+        <MetricCard
+          label="Ready to Extract"
+          value={readyCount}
+          hint="Unlocked, ready for extraction"
+          valueColor="var(--info)"
           onClick={() => setSelectedStatus(selectedStatus === "READY" ? "all" : "READY")}
-          style={{
-            background: "var(--surface)",
-            border: selectedStatus === "READY" ? "2px solid var(--info)" : "1px solid var(--line)",
-            borderRadius: "var(--radius-md)",
-            padding: "14px 18px",
-            cursor: "pointer",
-            transition: "all 0.15s ease",
-          }}
-          title="Click to filter statements unlocked and ready to extract"
-        >
-          <div style={{ fontSize: "0.72rem", textTransform: "uppercase", color: "var(--ink-muted)", fontWeight: 600 }}>Ready to Extract</div>
-          <div style={{ fontSize: "1.5rem", fontWeight: 700, marginTop: 4, color: readyCount > 0 ? "var(--info)" : "inherit" }}>{readyCount}</div>
-        </div>
+          variant={selectedStatus === "READY" ? "hero" : "standard"}
+        />
 
-        <div
+        <MetricCard
+          label="Needs Unlocking"
+          value={lockedCount}
+          hint="Password profile required"
+          valueColor="var(--accent-orange)"
           onClick={() => setSelectedStatus(selectedStatus === "LOCKED" ? "all" : "LOCKED")}
-          style={{
-            background: "var(--surface)",
-            border: selectedStatus === "LOCKED" ? "2px solid var(--warn)" : "1px solid var(--line)",
-            borderRadius: "var(--radius-md)",
-            padding: "14px 18px",
-            cursor: "pointer",
-            transition: "all 0.15s ease",
-          }}
-          title="Click to filter statements that require password unlocking"
-        >
-          <div style={{ fontSize: "0.72rem", textTransform: "uppercase", color: "var(--ink-muted)", fontWeight: 600 }}>Needs Unlocking</div>
-          <div style={{ fontSize: "1.5rem", fontWeight: 700, marginTop: 4, color: lockedCount > 0 ? "var(--warn)" : "inherit" }}>{lockedCount}</div>
-        </div>
+          variant={selectedStatus === "LOCKED" ? "hero" : "standard"}
+        />
 
         {reviewCount > 0 && (
-          <div
+          <MetricCard
+            label="Needs Review / Failed"
+            value={reviewCount}
+            hint="Extraction anomalies"
+            valueColor="var(--danger)"
             onClick={() => setSelectedStatus(selectedStatus === "REVIEW" ? "all" : "REVIEW")}
-            style={{
-              background: "var(--surface)",
-              border: selectedStatus === "REVIEW" ? "2px solid var(--danger)" : "1px solid var(--line)",
-              borderRadius: "var(--radius-md)",
-              padding: "14px 18px",
-              cursor: "pointer",
-              transition: "all 0.15s ease",
-            }}
-            title="Click to filter statements needing review or with extraction errors"
-          >
-            <div style={{ fontSize: "0.72rem", textTransform: "uppercase", color: "var(--ink-muted)", fontWeight: 600 }}>Needs Review / Failed</div>
-            <div style={{ fontSize: "1.5rem", fontWeight: 700, marginTop: 4, color: "var(--danger)" }}>{reviewCount}</div>
-          </div>
+            variant={selectedStatus === "REVIEW" ? "hero" : "standard"}
+          />
         )}
       </div>
 
       {/* Filters & Search Controls */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", flex: 1 }}>
+      <SurfaceCard variant="standard" padding="sm" style={{ marginBottom: 16 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <input
             type="text"
             className="input"
@@ -393,16 +382,16 @@ export default function CreditCardStatementsPage() {
             <option value="REVIEW">⚠ Needs Review / Failed</option>
           </select>
         </div>
-      </div>
+      </SurfaceCard>
 
       {/* Main Statements Table */}
-      <div className="section table-wrap">
+      <SurfaceCard padding="none" style={{ overflow: "hidden", marginBottom: 24 }}>
         {loading && statements.length === 0 ? (
           <div className="empty" style={{ padding: 40 }}>Loading statements from vault...</div>
         ) : (
           <>
-            {/* Desktop Table View */}
-            <div className="tx-table-desktop">
+            {/* Desktop Table View with internal scrolling and sticky headers */}
+            <div className="tx-table-desktop table-scroll-container table-scroll-with-metrics">
               <table>
                 <thead>
                   <tr>
@@ -454,13 +443,18 @@ export default function CreditCardStatementsPage() {
                         </span>
                       </div>
                     </th>
+                    <th>Due & Payment</th>
                     <th>Status</th>
                     <th>Original</th>
                     <th>Unlocked</th>
+                    <th style={{ textAlign: "right" }}>Dismiss</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {sortedStatements.map((stmt) => (
+                  {sortedStatements.map((stmt) => {
+                    const dueAmt = stmt.summary?.total_due ?? stmt.total_amount_due ?? null;
+                    const matched = stmt.matched_payments || [];
+                    return (
                     <tr
                       key={stmt.id}
                       style={{ cursor: "pointer" }}
@@ -487,7 +481,27 @@ export default function CreditCardStatementsPage() {
                         {formatDate(stmt.statement_date)}
                       </td>
                       <td style={{ fontSize: "0.85rem", color: "var(--ink-muted)" }}>
-                        {formatDate(stmt.email_received_at || stmt.discovered_at)}
+                        {formatDate(stmt.email_received_at)}
+                      </td>
+                      <td style={{ fontSize: "0.85rem" }}>
+                        {stmt.statement_type === "CREDIT_CARD" && dueAmt !== null ? (
+                          <div className="num-tabular">
+                            <div style={{ fontWeight: 600 }}>{formatMoney(dueAmt)}</div>
+                            {stmt.payment_status && (
+                              <div style={{ fontSize: "var(--text-2xs)", marginTop: 2, color: stmt.payment_status === "PAID" ? "var(--credit)" : stmt.payment_status === "UNPAID" ? "var(--danger)" : "var(--ink-muted)" }}>
+                                {stmt.payment_status === "PAID"
+                                  ? `✓ Paid${matched[0]?.account_name ? ` via ${matched[0].account_name}` : ""}${matched[0] ? ` · ${formatDate(matched[0].transaction_date)}` : ""}`
+                                  : stmt.payment_status === "PARTIAL"
+                                  ? `Partial · ${formatMoney(stmt.paid_amount || 0)}${matched[0]?.account_name ? ` via ${matched[0].account_name}` : ""}`
+                                  : stmt.payment_status === "NO_DUE"
+                                  ? "No due"
+                                  : "Unpaid"}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ color: "var(--ink-muted)" }}>—</span>
+                        )}
                       </td>
                       <td>
                         {getStatusBadge(stmt.status, stmt.validation_status)}
@@ -522,11 +536,25 @@ export default function CreditCardStatementsPage() {
                           <span style={{ fontSize: "0.78rem", color: "var(--ink-muted)" }}>—</span>
                         )}
                       </td>
+                      <td style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="btn quiet icon-btn"
+                          disabled={dismissingId === stmt.id}
+                          onClick={() => setConfirmNotStatementTarget(stmt)}
+                          style={{ width: 28, height: 28, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--ink-muted)" }}
+                          title="Flag as Not a Statement & dismiss"
+                          aria-label={`Flag ${stmt.original_filename} as not a statement`}
+                        >
+                          <IconFileOff size={14} />
+                        </button>
+                      </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                   {filteredStatements.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="empty" style={{ padding: 32 }}>
+                      <td colSpan={9} className="empty" style={{ padding: 32 }}>
                         No statements found matching criteria.
                       </td>
                     </tr>
@@ -589,23 +617,42 @@ export default function CreditCardStatementsPage() {
                           <DownloadIcon size={14} />
                         </a>
                       )}
+                      <button
+                        type="button"
+                        className="btn quiet icon-btn"
+                        disabled={dismissingId === stmt.id}
+                        onClick={() => setConfirmNotStatementTarget(stmt)}
+                        style={{ width: 28, height: 28, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--ink-muted)" }}
+                        title="Flag as Not a Statement & dismiss"
+                        aria-label={`Flag ${stmt.original_filename} as not a statement`}
+                      >
+                        <IconFileOff size={14} />
+                      </button>
                     </div>
                   </div>
                 </article>
               ))}
               {filteredStatements.length === 0 && (
-                <div className="empty" style={{ padding: 24 }}>No statements found.</div>
+                <EmptyState
+                  title="No statements found"
+                  description="No credit card or bank statements matched the selected criteria."
+                />
               )}
             </div>
           </>
         )}
-      </div>
+      </SurfaceCard>
 
       <StatementDetailModal
         open={detailModalOpen}
         statement={selectedStatement}
         onClose={() => setDetailModalOpen(false)}
         onStatementUpdated={(updated) => {
+          if (updated.status === "NOT_A_STATEMENT") {
+            setStatements((prev) => prev.filter((s) => s.id !== updated.id));
+            setSelectedStatement(null);
+            return;
+          }
           setSelectedStatement(updated);
           setStatements((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         }}
@@ -628,6 +675,85 @@ export default function CreditCardStatementsPage() {
         onClose={() => setPasswordProfileModalOpen(false)}
         onSaved={() => loadData()}
       />
-    </>
+
+      {confirmNotStatementTarget && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!dismissingId) setConfirmNotStatementTarget(null);
+          }}
+        >
+          <div
+            className="modal-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="not-stmt-confirm-title"
+            style={{ width: "min(460px, 100%)", padding: 24, boxSizing: "border-box" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: "50%",
+                  background: "rgba(239, 68, 68, 0.12)",
+                  color: "var(--danger)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <IconFileOff size={18} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <h3 id="not-stmt-confirm-title" className="card-title">
+                  Flag as Not a Statement?
+                </h3>
+                <div
+                  style={{
+                    color: "var(--ink-muted)",
+                    fontSize: "0.82rem",
+                    marginTop: 2,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {confirmNotStatementTarget.original_filename || confirmNotStatementTarget.account_name || confirmNotStatementTarget.issuer}
+                </div>
+              </div>
+            </div>
+            <p style={{ fontSize: "0.88rem", color: "var(--ink)", lineHeight: 1.5, margin: "12px 0 8px" }}>
+              This will mark this entry as <strong>Not a Statement</strong> and dismiss it from the statements view.
+            </p>
+            <p style={{ fontSize: "0.8rem", color: "var(--ink-muted)", lineHeight: 1.4, margin: "0 0 18px" }}>
+              Its source metadata stays preserved so statement discovery will not re-add it later.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button
+                type="button"
+                className="btn quiet"
+                disabled={!!dismissingId}
+                onClick={() => setConfirmNotStatementTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={!!dismissingId}
+                style={{ background: "var(--danger)", color: "#fff", border: "none", padding: "6px 14px" }}
+                onClick={() => handleDismissNotStatement(confirmNotStatementTarget)}
+              >
+                {dismissingId === confirmNotStatementTarget.id ? "Dismissing..." : "Dismiss Entry"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from mymonee.statements.extractor import PDFDocumentStructure, clean_amount
 from mymonee.statements.parsers.base import (
@@ -40,23 +40,27 @@ class AxisCreditCardParser(BaseStatementParser):
         sections: list[ParsedStatementSection] = []
 
         # 1. Extract Card Number & Limits
-        card_m = re.search(r"(?:Card\s*No|Card\s*Number|Account\s*No)[\s\:\.]*([0-9Xx\*]+(\d{4}))", full_text, re.IGNORECASE)
-        card_l4 = None
-        masked_id = None
-        if card_m:
-            card_l4 = card_m.group(2)
-            masked_id = f"****{card_l4}"
-        else:
-            card_l4 = "7315"
-            masked_id = "****7315"
+        card_m = re.search(
+            r"(?:Card\s*No|Card\s*Number|Card\s*Ending(?:\s*in)?|Account\s*No)[\s\:\.]*[0-9Xx\*\- ]*(\d{4})\b",
+            full_text,
+            re.IGNORECASE,
+        )
+        card_l4 = card_m.group(1) if card_m else None
+        masked_id = f"****{card_l4}" if card_l4 else None
 
         credit_limit = None
-        lim_m = re.search(r"Credit\s*Limit[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
+        lim_m = re.search(
+            r"Credit\s*Limit[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE
+        )
         if lim_m:
             credit_limit = clean_amount(lim_m.group(1))
 
         avail_limit = None
-        av_m = re.search(r"Available\s*Credit\s*Limit[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
+        av_m = re.search(
+            r"Available\s*Credit\s*Limit[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})",
+            full_text,
+            re.IGNORECASE,
+        )
         if av_m:
             avail_limit = clean_amount(av_m.group(1))
 
@@ -66,21 +70,29 @@ class AxisCreditCardParser(BaseStatementParser):
         period_start = None
         period_end = None
 
-        due_m = re.search(r"Payment\s*Due\s*Date[\s\:\.]*(\d{2}[-/]\d{2}[-/]\d{4})", full_text, re.IGNORECASE)
+        due_m = re.search(
+            r"Payment\s*Due\s*Date[\s\:\.]*(\d{2}[-/]\d{2}[-/]\d{4})", full_text, re.IGNORECASE
+        )
         if due_m:
             try:
                 sep = "/" if "/" in due_m.group(1) else "-"
-                due_date = datetime.strptime(due_m.group(1), f"%d{sep}%m{sep}%Y").replace(tzinfo=timezone.utc)
-            except Exception:
-                pass
+                due_date = datetime.strptime(due_m.group(1), f"%d{sep}%m{sep}%Y").replace(
+                    tzinfo=UTC
+                )
+            except ValueError:
+                due_date = None
 
-        stmt_dt_m = re.search(r"Statement\s*Date[\s\:\.]*(\d{2}[-/]\d{2}[-/]\d{4})", full_text, re.IGNORECASE)
+        stmt_dt_m = re.search(
+            r"Statement\s*Date[\s\:\.]*(\d{2}[-/]\d{2}[-/]\d{4})", full_text, re.IGNORECASE
+        )
         if stmt_dt_m:
             try:
                 sep = "/" if "/" in stmt_dt_m.group(1) else "-"
-                statement_date = datetime.strptime(stmt_dt_m.group(1), f"%d{sep}%m{sep}%Y").replace(tzinfo=timezone.utc)
-            except Exception:
-                pass
+                statement_date = datetime.strptime(stmt_dt_m.group(1), f"%d{sep}%m{sep}%Y").replace(
+                    tzinfo=UTC
+                )
+            except ValueError:
+                statement_date = None
 
         period_m = re.search(
             r"(\d{2}[-/]\d{2}[-/]\d{4})\s*(?:to|-)\s*(\d{2}[-/]\d{2}[-/]\d{4})",
@@ -91,12 +103,13 @@ class AxisCreditCardParser(BaseStatementParser):
             try:
                 sep = "/" if "/" in period_m.group(1) else "-"
                 fmt = f"%d{sep}%m{sep}%Y"
-                period_start = datetime.strptime(period_m.group(1), fmt).replace(tzinfo=timezone.utc)
-                period_end = datetime.strptime(period_m.group(2), fmt).replace(tzinfo=timezone.utc)
+                period_start = datetime.strptime(period_m.group(1), fmt).replace(tzinfo=UTC)
+                period_end = datetime.strptime(period_m.group(2), fmt).replace(tzinfo=UTC)
                 if not statement_date:
                     statement_date = period_end
-            except Exception:
-                pass
+            except ValueError:
+                period_start = None
+                period_end = None
 
         # 3. Extract Summary Balances
         total_due = None
@@ -175,16 +188,22 @@ class AxisCreditCardParser(BaseStatementParser):
             if fee_m:
                 fees = clean_amount(fee_m.group(1))
 
-
+        lower_text = full_text.lower()
+        if "magnus" in lower_text or card_l4 == "8104":
+            account_name = "Axis Bank Magnus Credit Card"
+        elif "rewards" in lower_text or card_l4 == "7315":
+            account_name = "Axis Bank Rewards Credit Card"
+        else:
+            account_name = "Axis Credit Card"
         account = ParsedStatementAccount(
             account_type="CREDIT_CARD",
             institution="AXIS",
             account_identifier=card_l4,
             masked_identifier=masked_id,
-            account_name="Axis Credit Card",
+            account_name=account_name,
             credit_limit=credit_limit,
             available_limit=avail_limit,
-            attribution_confidence="EXACT",
+            attribution_confidence="EXACT" if card_l4 else "UNKNOWN",
         )
         accounts.append(account)
 
@@ -218,10 +237,8 @@ class AxisCreditCardParser(BaseStatementParser):
             dt_str, desc_raw, amt_str, dr_cr = m.groups()
             sep = "/" if "/" in dt_str else "-"
             try:
-                tx_date = datetime.strptime(dt_str, f"%d{sep}%m{sep}%Y").replace(
-                    tzinfo=timezone.utc
-                )
-            except Exception:
+                tx_date = datetime.strptime(dt_str, f"%d{sep}%m{sep}%Y").replace(tzinfo=UTC)
+            except ValueError:
                 continue
 
             desc = " ".join(desc_raw.splitlines()).strip(" -|")
@@ -230,14 +247,25 @@ class AxisCreditCardParser(BaseStatementParser):
                 continue
 
             amt = clean_amount(amt_str) or 0.0
-            is_credit = dr_cr.lower() == "cr" or "payment" in desc.lower() or "refund" in desc.lower()
+            is_credit = (
+                dr_cr.lower() == "cr" or "payment" in desc.lower() or "refund" in desc.lower()
+            )
 
             tx_type = "PURCHASE"
-            if "payment" in desc.lower() or "thank you" in desc.lower() or "mb payment" in desc.lower():
+            if (
+                "payment" in desc.lower()
+                or "thank you" in desc.lower()
+                or "mb payment" in desc.lower()
+            ):
                 tx_type = "PAYMENT"
             elif "refund" in desc.lower() or "reversal" in desc.lower():
                 tx_type = "REFUND"
-            elif "gst" in desc.lower() or "charge" in desc.lower() or "fee" in desc.lower() or "interest" in desc.lower():
+            elif (
+                "gst" in desc.lower()
+                or "charge" in desc.lower()
+                or "fee" in desc.lower()
+                or "interest" in desc.lower()
+            ):
                 tx_type = "FEE"
 
             row_idx += 1
@@ -269,26 +297,34 @@ class AxisCreditCardParser(BaseStatementParser):
                             sep = "/" if "/" in dt_str else "-"
                             try:
                                 tx_date = datetime.strptime(dt_str, f"%d{sep}%m{sep}%Y").replace(
-                                    tzinfo=timezone.utc
+                                    tzinfo=UTC
                                 )
-                            except Exception:
+                            except ValueError:
                                 continue
 
                             numbers = re.findall(r"([0-9,]+\.\d{2})", line)
                             if numbers:
                                 row_idx += 1
                                 amt = clean_amount(numbers[-1]) or 0.0
-                                is_credit = "cr" in line.lower() or "payment" in line.lower() or "refund" in line.lower()
+                                is_credit = (
+                                    "cr" in line.lower()
+                                    or "payment" in line.lower()
+                                    or "refund" in line.lower()
+                                )
 
                                 tx_type = "PURCHASE"
                                 if "payment" in line.lower() or "thank you" in line.lower():
                                     tx_type = "PAYMENT"
                                 elif "refund" in line.lower() or "reversal" in line.lower():
                                     tx_type = "REFUND"
-                                elif "gst" in line.lower() or "charge" in line.lower() or "fee" in line.lower():
+                                elif (
+                                    "gst" in line.lower()
+                                    or "charge" in line.lower()
+                                    or "fee" in line.lower()
+                                ):
                                     tx_type = "FEE"
 
-                                narration = line[len(dt_str):]
+                                narration = line[len(dt_str) :]
                                 for n in numbers:
                                     narration = narration.replace(n, "")
                                 narration = re.sub(r"\s+", " ", narration).strip(" -|")

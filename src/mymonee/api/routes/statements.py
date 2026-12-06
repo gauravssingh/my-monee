@@ -70,6 +70,7 @@ def _format_statement(
     stmt: CreditCardStatement,
     include_events: bool = False,
     include_transactions: bool = True,
+    payment_record: Any = None,
 ) -> dict[str, Any]:
     accounts_data = [
         {
@@ -85,7 +86,9 @@ def _format_statement(
             "closing_balance": float(a.closing_balance) if a.closing_balance is not None else None,
             "credit_limit": float(a.credit_limit) if a.credit_limit is not None else None,
             "available_limit": float(a.available_limit) if a.available_limit is not None else None,
-            "cash_withdrawal_limit": float(a.cash_withdrawal_limit) if a.cash_withdrawal_limit is not None else None,
+            "cash_withdrawal_limit": float(a.cash_withdrawal_limit)
+            if a.cash_withdrawal_limit is not None
+            else None,
             "attribution_confidence": a.attribution_confidence,
         }
         for a in stmt.statement_accounts
@@ -95,11 +98,15 @@ def _format_statement(
     if stmt.summary:
         s = stmt.summary
         summary_data = {
-            "previous_balance": float(s.previous_balance) if s.previous_balance is not None else None,
+            "previous_balance": float(s.previous_balance)
+            if s.previous_balance is not None
+            else None,
             "payments": float(s.payments) if s.payments is not None else None,
             "refunds": float(s.refunds) if s.refunds is not None else None,
             "purchases": float(s.purchases) if s.purchases is not None else None,
-            "cash_withdrawals": float(s.cash_withdrawals) if s.cash_withdrawals is not None else None,
+            "cash_withdrawals": float(s.cash_withdrawals)
+            if s.cash_withdrawals is not None
+            else None,
             "fees": float(s.fees) if s.fees is not None else None,
             "interest": float(s.interest) if s.interest is not None else None,
             "other_charges": float(s.other_charges) if s.other_charges is not None else None,
@@ -127,7 +134,9 @@ def _format_statement(
             {
                 "id": tx.id,
                 "statement_account_id": tx.statement_account_id,
-                "transaction_date": tx.transaction_date.isoformat() if tx.transaction_date else None,
+                "transaction_date": tx.transaction_date.isoformat()
+                if tx.transaction_date
+                else None,
                 "transaction_time": tx.transaction_time,
                 "value_date": tx.value_date.isoformat() if tx.value_date else None,
                 "description": tx.description,
@@ -137,7 +146,9 @@ def _format_statement(
                 "debit_amount": float(tx.debit_amount) if tx.debit_amount is not None else None,
                 "credit_amount": float(tx.credit_amount) if tx.credit_amount is not None else None,
                 "currency": tx.currency,
-                "running_balance": float(tx.running_balance) if tx.running_balance is not None else None,
+                "running_balance": float(tx.running_balance)
+                if tx.running_balance is not None
+                else None,
                 "source_page": tx.source_page,
                 "source_row": tx.source_row,
                 "raw_text": tx.raw_text,
@@ -148,19 +159,28 @@ def _format_statement(
                 "matched_transaction_id": tx.matched_transaction_id,
                 "matched_transaction": {
                     "id": tx.matched_transaction.id,
-                    "transaction_date": tx.matched_transaction.transaction_date.isoformat() if tx.matched_transaction.transaction_date else None,
+                    "transaction_date": tx.matched_transaction.transaction_date.isoformat()
+                    if tx.matched_transaction.transaction_date
+                    else None,
                     "amount": float(tx.matched_transaction.amount),
                     "currency": tx.matched_transaction.currency,
                     "direction": tx.matched_transaction.direction,
                     "merchant_raw": tx.matched_transaction.merchant_raw,
                     "merchant_normalized": tx.matched_transaction.merchant_normalized,
-                    "category": tx.matched_transaction.category.name if tx.matched_transaction.category else None,
+                    "category": tx.matched_transaction.category.name
+                    if tx.matched_transaction.category
+                    else None,
                     "account": tx.matched_transaction.account,
                     "card": tx.matched_transaction.card,
                     "source": tx.matched_transaction.source,
-                } if tx.matched_transaction else None,
+                }
+                if tx.matched_transaction
+                else None,
             }
-            for tx in sorted(stmt.transactions, key=lambda x: (x.transaction_date, x.source_page, x.source_row or 0))
+            for tx in sorted(
+                stmt.transactions,
+                key=lambda x: (x.transaction_date, x.source_page, x.source_row or 0),
+            )
         ]
 
     data = {
@@ -171,7 +191,9 @@ def _format_statement(
         "account_number_masked": stmt.account.account_number_masked if stmt.account else None,
         "source_email_id": stmt.source_email_id,
         "source_attachment_id": stmt.source_attachment_id,
-        "gmail_url": gmail_web_url(message_id=stmt.source_email_id) if stmt.source_email_id else None,
+        "gmail_url": gmail_web_url(message_id=stmt.source_email_id)
+        if stmt.source_email_id
+        else None,
         "issuer": stmt.issuer,
         "statement_type": getattr(stmt, "statement_type", "CREDIT_CARD") or "CREDIT_CARD",
         "card_last4": stmt.card_last4,
@@ -182,16 +204,24 @@ def _format_statement(
         if stmt.statement_period_end
         else None,
         "statement_date": stmt.statement_date.isoformat() if stmt.statement_date else None,
-        "payment_due_date": stmt.payment_due_date.isoformat() if getattr(stmt, "payment_due_date", None) else None,
-        "total_amount_due": float(stmt.total_amount_due) if getattr(stmt, "total_amount_due", None) is not None else None,
-        "email_received_at": (stmt.email_received_at or stmt.discovered_at or stmt.created_at).isoformat()
-        if (getattr(stmt, "email_received_at", None) or stmt.discovered_at or stmt.created_at)
+        "payment_due_date": stmt.payment_due_date.isoformat()
+        if getattr(stmt, "payment_due_date", None)
+        else None,
+        "total_amount_due": float(stmt.total_amount_due)
+        if getattr(stmt, "total_amount_due", None) is not None
+        else None,
+        "email_received_at": stmt.email_received_at.isoformat()
+        if getattr(stmt, "email_received_at", None)
         else None,
         "original_filename": stmt.original_filename,
         "original_sha256": stmt.original_sha256,
         "unlocked_sha256": stmt.unlocked_sha256,
-        "has_original_file": bool(stmt.original_file_path and Path(stmt.original_file_path).exists()),
-        "has_unlocked_file": bool(stmt.unlocked_file_path and Path(stmt.unlocked_file_path).exists()),
+        "has_original_file": bool(
+            stmt.original_file_path and Path(stmt.original_file_path).exists()
+        ),
+        "has_unlocked_file": bool(
+            stmt.unlocked_file_path and Path(stmt.unlocked_file_path).exists()
+        ),
         "is_encrypted": stmt.is_encrypted,
         "password_strategy_id": stmt.password_strategy_id,
         "status": stmt.status,
@@ -211,6 +241,29 @@ def _format_statement(
         "statement_accounts": accounts_data,
         "summary": summary_data,
         "sections": sections_data,
+        "payment_status": payment_record.payment_status if payment_record else None,
+        "paid_amount": float(payment_record.paid_amount) if payment_record else None,
+        "in_cycle_credits": float(payment_record.in_cycle_credits)
+        if payment_record and payment_record.in_cycle_credits
+        else None,
+        "matched_payments": [
+            {
+                "transaction_id": p.transaction_id,
+                "account_id": p.account_id,
+                "account_name": p.account_name,
+                "amount": float(p.amount),
+                "transaction_date": p.transaction_date.isoformat(),
+                "direction": p.direction,
+                "description": p.description,
+                "merchant_raw": p.merchant_raw,
+                "match_reason": p.match_reason,
+                "source_kind": p.source_kind,
+                "reference_number": p.reference_number,
+            }
+            for p in payment_record.all_matched_payments
+        ]
+        if payment_record
+        else [],
     }
     if include_transactions:
         data["transactions"] = transactions_data
@@ -225,6 +278,7 @@ def list_statements(
     issuer: str | None = Query(None),
     status: str | None = Query(None),
     statement_type: str | None = Query(None),
+    include_dismissed: bool = Query(False),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     session: Session = Depends(db_session),
@@ -236,19 +290,31 @@ def list_statements(
         query = query.where(CreditCardStatement.issuer == issuer)
     if status:
         query = query.where(CreditCardStatement.status == status)
+    elif not include_dismissed:
+        query = query.where(CreditCardStatement.status != "NOT_A_STATEMENT")
     if statement_type:
         query = query.where(CreditCardStatement.statement_type == statement_type)
 
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
 
-    query = query.order_by(
-        desc(func.coalesce(CreditCardStatement.statement_date, CreditCardStatement.created_at)),
-        desc(CreditCardStatement.created_at),
-    ).offset(offset).limit(limit)
+    query = (
+        query.order_by(
+            desc(func.coalesce(CreditCardStatement.statement_date, CreditCardStatement.created_at)),
+            desc(CreditCardStatement.created_at),
+        )
+        .offset(offset)
+        .limit(limit)
+    )
+
+    from mymonee.services.credit_cards import reconcile_credit_card_payments
 
     statements = session.scalars(query).all()
+    cc_recon = reconcile_credit_card_payments(session, apply_classification=False)
     return {
-        "statements": [_format_statement(s) for s in statements],
+        "statements": [
+            _format_statement(s, payment_record=cc_recon.statements_by_id.get(s.id))
+            for s in statements
+        ],
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -260,10 +326,17 @@ def get_statement(
     statement_id: str,
     session: Session = Depends(db_session),
 ) -> dict[str, Any]:
+    from mymonee.services.credit_cards import reconcile_credit_card_payments
+
     statement = session.get(CreditCardStatement, statement_id)
     if not statement:
         raise HTTPException(status_code=404, detail="Statement not found")
-    return _format_statement(statement, include_events=True)
+    cc_recon = reconcile_credit_card_payments(session, apply_classification=False)
+    return _format_statement(
+        statement,
+        include_events=True,
+        payment_record=cc_recon.statements_by_id.get(statement.id),
+    )
 
 
 @router.post("/api/statements/discover")
@@ -313,9 +386,7 @@ async def upload_statement(
         resolved_account = find_matching_account(session, issuer or "", card_last4)
 
     final_issuer = (
-        issuer
-        or (resolved_account.name.split()[0] if resolved_account else None)
-        or "UNKNOWN"
+        issuer or (resolved_account.name.split()[0] if resolved_account else None) or "UNKNOWN"
     )
     final_card4 = card_last4 or (resolved_account.card_last4 if resolved_account else None)
 
@@ -505,18 +576,30 @@ def get_account_statements(
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
 
+    from mymonee.services.credit_cards import reconcile_credit_card_payments
+
+    target_ids = [account_id]
+    primary_id = (account.metadata_json or {}).get("primary_card_account_id")
+    if primary_id and primary_id not in target_ids:
+        target_ids.append(primary_id)
+
     statements = session.scalars(
         select(CreditCardStatement)
-        .where(CreditCardStatement.account_id == account_id)
-        .order_by(
-            desc(CreditCardStatement.statement_date), desc(CreditCardStatement.created_at)
+        .where(
+            CreditCardStatement.account_id.in_(target_ids),
+            CreditCardStatement.status != "NOT_A_STATEMENT",
         )
+        .order_by(desc(CreditCardStatement.statement_date), desc(CreditCardStatement.created_at))
     ).all()
+    cc_recon = reconcile_credit_card_payments(session, apply_classification=False)
 
     return {
         "account_id": account_id,
         "account_name": account.name,
-        "statements": [_format_statement(s) for s in statements],
+        "statements": [
+            _format_statement(s, payment_record=cc_recon.statements_by_id.get(s.id))
+            for s in statements
+        ],
     }
 
 
@@ -535,6 +618,52 @@ def re_extract_statement_route(
     return _format_statement(statement, include_events=True, include_transactions=True)
 
 
+@router.post("/api/statements/{statement_id}/not-a-statement")
+def flag_not_a_statement_route(
+    statement_id: str,
+    session: Session = Depends(db_session),
+) -> dict[str, Any]:
+    """Flag a discovered/uploaded entry as Not A Statement and dismiss it from active lists."""
+    from mymonee.db.models import Email, StatementProcessingEvent, new_id, utcnow
+
+    statement = session.get(CreditCardStatement, statement_id)
+    if not statement:
+        raise HTTPException(status_code=404, detail="Statement not found")
+
+    statement.status = "NOT_A_STATEMENT"
+    statement.validation_status = "DISMISSED"
+    statement.error_code = "NOT_A_STATEMENT"
+    statement.error_message = "Flagged by user as not a statement"
+    statement.updated_at = utcnow()
+
+    session.add(
+        StatementProcessingEvent(
+            id=new_id(),
+            statement_id=statement.id,
+            stage="CLASSIFICATION",
+            status="DISMISSED",
+            message="Flagged by user as not a statement",
+            started_at=utcnow(),
+            completed_at=utcnow(),
+        )
+    )
+
+    if statement.source_email_id:
+        email_row = session.get(Email, statement.source_email_id)
+        if email_row:
+            email_row.parse_status = "skipped"
+            email_row.parse_error = "Marked by user as not a statement"
+            email_row.updated_at = utcnow()
+
+    session.commit()
+    return {
+        "success": True,
+        "id": statement.id,
+        "status": statement.status,
+        "statement": _format_statement(statement, include_events=True, include_transactions=False),
+    }
+
+
 @router.post("/api/statements/batch-extract")
 def batch_extract_statements_route(
     limit: int = Query(default=100, ge=1, le=500),
@@ -543,10 +672,14 @@ def batch_extract_statements_route(
     from mymonee.statements.service import extract_and_validate_statement
 
     stmts = session.scalars(
-        select(CreditCardStatement).where(
+        select(CreditCardStatement)
+        .where(
             CreditCardStatement.unlocked_file_path.isnot(None),
-            CreditCardStatement.status.in_(["READY_FOR_EXTRACTION", "UNLOCKED", "VALIDATED", "REVIEW_REQUIRED"]),
-        ).limit(limit)
+            CreditCardStatement.status.in_(
+                ["READY_FOR_EXTRACTION", "UNLOCKED", "VALIDATED", "REVIEW_REQUIRED"]
+            ),
+        )
+        .limit(limit)
     ).all()
 
     processed = 0
@@ -717,8 +850,3 @@ def scan_gmail_transaction_route(
         **res,
         "statement": _format_statement(statement, include_events=True, include_transactions=True),
     }
-
-
-
-
-

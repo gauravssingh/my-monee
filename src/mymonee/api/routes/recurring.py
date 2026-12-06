@@ -1,18 +1,22 @@
-from typing import Any
+import calendar
 import uuid
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mymonee.api.deps import db_session
 from mymonee.db.models import (
+    Bill,
     RecurringTransaction,
     Subscription,
-    Bill,
+    Transaction,
     TransactionRecurringLink,
-    Transaction
 )
+
 
 class SubscriptionCreate(BaseModel):
     name: str
@@ -24,6 +28,7 @@ class SubscriptionCreate(BaseModel):
     merchant_id: str | None = None
     category_id: str | None = None
     transaction_id: str | None = None
+
 
 class BillCreate(BaseModel):
     name: str
@@ -37,6 +42,7 @@ class BillCreate(BaseModel):
     category_id: str | None = None
     transaction_id: str | None = None
 
+
 class RecurringUpdate(BaseModel):
     name: str | None = None
     expected_amount: float | None = None
@@ -44,62 +50,271 @@ class RecurringUpdate(BaseModel):
     expected_day: int | None = None
     status: str | None = None
 
+
 router = APIRouter(prefix="/api/recurring", tags=["recurring"])
 
+
+def _add_months_clamped(dt: datetime, months: int, preferred_day: int | None = None) -> datetime:
+    month_idx = (dt.month - 1) + months
+    year = dt.year + month_idx // 12
+    month = (month_idx % 12) + 1
+    last_day = calendar.monthrange(year, month)[1]
+    day = min(preferred_day or dt.day, last_day)
+    return datetime(year, month, day, tzinfo=dt.tzinfo or UTC)
+
+
+def _sync_recurring_cycle(
+    session: Session,
+    rt: RecurringTransaction,
+    target_year: int,
+    target_month: int,
+) -> dict[str, Any]:
+    """Resolve payments linked to a RecurringTransaction and compute status for (target_year, target_month)."""
+    links = session.scalars(
+        select(TransactionRecurringLink).where(
+            TransactionRecurringLink.recurring_transaction_id == rt.id
+        )
+    ).all()
+    linked_ids = {link.transaction_id for link in links}
+    linked_txs: list[Transaction] = []
+    if linked_ids:
+        linked_txs = list(
+            session.scalars(
+                select(Transaction).where(
+                    Transaction.id.in_(linked_ids),
+                    Transaction.transaction_type.notin_(["not_a_transaction", "declined"]),
+                    Transaction.is_duplicate.is_(False),
+                )
+            ).all()
+        )
+
+    expected_amt = float(rt.expected_amount) if rt.expected_amount else 0.0
+    hist_merchant_ids = {tx.merchant_entity_id for tx in linked_txs if tx.merchant_entity_id}
+    if rt.merchant_id:
+        hist_merchant_ids.add(rt.merchant_id)
+    # Historical merchant names, excluding broad generic marketplace wrappers unless amount tightly matches
+    generic_names = {"amazon pay", "amazon india", "amazon bill pay", "amazon util", "amazon"}
+    hist_merchant_norms = {
+        tx.merchant_normalized.strip().lower()
+        for tx in linked_txs
+        if tx.merchant_normalized and tx.merchant_normalized.strip().lower() not in generic_names
+    }
+
+    # Auto-link unlinked transactions in target month matching same merchant & expected amount tolerance
+    month_start = datetime(target_year, target_month, 1, tzinfo=UTC)
+    last_dom = calendar.monthrange(target_year, target_month)[1]
+    month_end = datetime(target_year, target_month, last_dom, 23, 59, 59, tzinfo=UTC)
+    month_candidates = session.scalars(
+        select(Transaction).where(
+            Transaction.direction == "debit",
+            Transaction.transaction_date >= month_start,
+            Transaction.transaction_date <= month_end,
+            Transaction.transaction_type.notin_(["not_a_transaction", "declined"]),
+            Transaction.is_duplicate.is_(False),
+        )
+    ).all()
+
+    for cand in month_candidates:
+        if cand.id in linked_ids:
+            continue
+        amt = float(cand.amount or 0)
+        m_norm = (cand.merchant_normalized or "").strip().lower()
+        rt_lower = rt.name.lower()
+        same_merchant_id = bool(
+            cand.merchant_entity_id and cand.merchant_entity_id in hist_merchant_ids
+        )
+        same_norm = bool(m_norm and m_norm in hist_merchant_norms)
+        hdfc_loan_alias = (
+            "home loan" in rt_lower
+            and "hdfc" in rt_lower
+            and ("ach-dr-hdfc" in m_norm or "hdfc bank ltd" in m_norm)
+            and expected_amt > 0
+            and amt >= expected_amt * 0.5
+        )
+        nobroker_alias = (
+            "nobroker" in rt_lower
+            and ("no broker" in m_norm or "nobroker" in m_norm)
+            and expected_amt > 0
+            and abs(amt - expected_amt) <= expected_amt * 0.25
+        )
+        broadband_alias = (
+            "act" in rt_lower
+            and ("broadband" in rt_lower or "act" in rt_lower)
+            and (
+                "act " in m_norm
+                or "actcorp" in (cand.description or "").lower()
+                or (
+                    m_norm in {"amazon util", "amazon bill pay"}
+                    and expected_amt > 0
+                    and abs(amt - expected_amt) / expected_amt <= 0.05
+                )
+            )
+        )
+        if not (
+            same_merchant_id or same_norm or hdfc_loan_alias or nobroker_alias or broadband_alias
+        ):
+            continue
+        if (
+            expected_amt > 0
+            and not (hdfc_loan_alias or broadband_alias)
+            and not (
+                (same_norm or same_merchant_id or nobroker_alias)
+                and abs(amt - expected_amt) <= max(500.0, expected_amt * 0.25)
+            )
+        ):
+            continue
+
+        link = TransactionRecurringLink(
+            id=str(uuid.uuid4()),
+            transaction_id=cand.id,
+            recurring_transaction_id=rt.id,
+            match_type="auto",
+        )
+        session.add(link)
+        linked_ids.add(cand.id)
+        linked_txs.append(cand)
+
+    linked_txs.sort(key=lambda t: t.transaction_date, reverse=True)
+    in_month = [
+        tx
+        for tx in linked_txs
+        if tx.transaction_date.year == target_year and tx.transaction_date.month == target_month
+    ]
+    latest_tx = linked_txs[0] if linked_txs else None
+    preferred_day = rt.expected_day or (latest_tx.transaction_date.day if latest_tx else None)
+
+    if rt.expected_day is None and preferred_day is not None:
+        rt.expected_day = preferred_day
+
+    paid_in_period = len(in_month) > 0
+    paid_date = max(tx.transaction_date for tx in in_month) if in_month else None
+    paid_amount = float(sum(float(tx.amount or 0) for tx in in_month)) if in_month else None
+
+    freq = (rt.frequency or "monthly").lower()
+    step_months = 12 if freq == "yearly" else (3 if freq == "quarterly" else 1)
+
+    if paid_in_period and paid_date is not None:
+        next_due = _add_months_clamped(paid_date, step_months, preferred_day)
+        if rt.next_expected_date is None or rt.next_expected_date.replace(
+            tzinfo=UTC
+        ) <= paid_date.replace(tzinfo=UTC):
+            rt.next_expected_date = next_due
+    elif rt.next_expected_date is None and preferred_day is not None:
+        last_dom = calendar.monthrange(target_year, target_month)[1]
+        rt.next_expected_date = datetime(
+            target_year, target_month, min(preferred_day, last_dom), tzinfo=UTC
+        )
+
+    effective_due: datetime | None = rt.next_expected_date
+    if not paid_in_period and preferred_day is not None and freq == "monthly":
+        last_dom = calendar.monthrange(target_year, target_month)[1]
+        effective_due = datetime(
+            target_year, target_month, min(preferred_day, last_dom), tzinfo=UTC
+        )
+
+    return {
+        "expected_day": preferred_day,
+        "paid_in_period": paid_in_period,
+        "paid_date": paid_date.isoformat() if paid_date else None,
+        "paid_amount": paid_amount,
+        "last_paid_date": latest_tx.transaction_date.isoformat() if latest_tx else None,
+        "effective_due": effective_due.isoformat() if effective_due else None,
+    }
+
+
 @router.get("")
-def list_recurring(session: Session = Depends(db_session)) -> dict[str, Any]:
+def list_recurring(
+    session: Annotated[Session, Depends(db_session)],
+    year: int | None = Query(default=None, ge=2000, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
+) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    target_year = year or now.year
+    target_month = month or now.month
+
     subscriptions = session.execute(
-        select(Subscription, RecurringTransaction)
-        .join(RecurringTransaction, Subscription.recurring_transaction_id == RecurringTransaction.id)
+        select(Subscription, RecurringTransaction).join(
+            RecurringTransaction, Subscription.recurring_transaction_id == RecurringTransaction.id
+        )
     ).all()
-    
+
     bills = session.execute(
-        select(Bill, RecurringTransaction)
-        .join(RecurringTransaction, Bill.recurring_transaction_id == RecurringTransaction.id)
+        select(Bill, RecurringTransaction).join(
+            RecurringTransaction, Bill.recurring_transaction_id == RecurringTransaction.id
+        )
     ).all()
-    
+
+    cycle_cache: dict[str, dict[str, Any]] = {}
+    for _, rt in [*subscriptions, *bills]:
+        if rt.id not in cycle_cache:
+            cycle_cache[rt.id] = _sync_recurring_cycle(session, rt, target_year, target_month)
+    session.commit()
+
     sub_items = []
     for s, rt in subscriptions:
         amount = float(s.amount) if s.amount else 0.0
         freq = rt.frequency if rt.frequency else "monthly"
-        annual = float(s.annual_cost) if s.annual_cost else (amount if freq == "yearly" else amount * 12)
-        sub_items.append({
-            "id": s.id,
-            "name": s.name,
-            "amount": amount,
-            "billing_frequency": freq,
-            "next_billing_date": rt.next_expected_date.isoformat() if rt.next_expected_date else None,
-            "status": s.status,
-            "annual_cost": annual,
-            "recurring_transaction_id": rt.id
-        })
-        
+        annual = (
+            float(s.annual_cost) if s.annual_cost else (amount if freq == "yearly" else amount * 12)
+        )
+        meta = cycle_cache[rt.id]
+        sub_items.append(
+            {
+                "id": s.id,
+                "name": s.name,
+                "amount": amount,
+                "billing_frequency": freq,
+                "next_billing_date": meta["effective_due"]
+                or (rt.next_expected_date.isoformat() if rt.next_expected_date else None),
+                "status": s.status,
+                "annual_cost": annual,
+                "recurring_transaction_id": rt.id,
+                "expected_day": meta["expected_day"],
+                "paid_in_period": meta["paid_in_period"],
+                "paid_date": meta["paid_date"],
+                "paid_amount": meta["paid_amount"],
+                "last_paid_date": meta["last_paid_date"],
+            }
+        )
+
     bill_items = []
     for b, rt in bills:
-        bill_items.append({
-            "id": b.id,
-            "name": b.name,
-            "expected_amount": float(rt.expected_amount) if rt.expected_amount else 0.0,
-            "due_date": rt.next_expected_date.isoformat() if rt.next_expected_date else None,
-            "frequency": rt.frequency if rt.frequency else "monthly",
-            "status": b.status,
-            "recurring_transaction_id": rt.id
-        })
-        
+        meta = cycle_cache[rt.id]
+        bill_items.append(
+            {
+                "id": b.id,
+                "name": b.name,
+                "expected_amount": float(rt.expected_amount) if rt.expected_amount else 0.0,
+                "due_date": meta["effective_due"]
+                or (rt.next_expected_date.isoformat() if rt.next_expected_date else None),
+                "frequency": rt.frequency if rt.frequency else "monthly",
+                "status": b.status,
+                "recurring_transaction_id": rt.id,
+                "expected_day": meta["expected_day"],
+                "paid_in_period": meta["paid_in_period"],
+                "paid_date": meta["paid_date"],
+                "paid_amount": meta["paid_amount"],
+                "last_paid_date": meta["last_paid_date"],
+            }
+        )
+
     return {
         "subscriptions": sub_items,
         "bills": bill_items,
-        "detected": []
+        "detected": [],
     }
 
+
 @router.get("/{id}")
-def get_recurring(id: str, session: Session = Depends(db_session)):
+def get_recurring(id: str, session: Annotated[Session, Depends(db_session)]):
     rt = session.get(RecurringTransaction, id)
     if not rt:
         raise HTTPException(status_code=404, detail="Recurring transaction not found")
-    sub = session.scalars(select(Subscription).where(Subscription.recurring_transaction_id == id)).first()
+    sub = session.scalars(
+        select(Subscription).where(Subscription.recurring_transaction_id == id)
+    ).first()
     bill = session.scalars(select(Bill).where(Bill.recurring_transaction_id == id)).first()
-    
+
     return {
         "id": rt.id,
         "name": rt.name,
@@ -108,15 +323,17 @@ def get_recurring(id: str, session: Session = Depends(db_session)):
         "status": rt.status,
         "type": "subscription" if sub else "bill" if bill else "unknown",
         "subscription": sub,
-        "bill": bill
+        "bill": bill,
     }
+
 
 @router.post("/detect")
 def detect_recurring():
     return {"detected": []}
 
+
 @router.post("/subscriptions")
-def create_subscription(body: SubscriptionCreate, session: Session = Depends(db_session)):
+def create_subscription(body: SubscriptionCreate, session: Annotated[Session, Depends(db_session)]):
     m_id = body.merchant_id.strip() if body.merchant_id and body.merchant_id.strip() else None
     c_id = body.category_id.strip() if body.category_id and body.category_id.strip() else None
 
@@ -143,7 +360,7 @@ def create_subscription(body: SubscriptionCreate, session: Session = Depends(db_
         status="active",
     )
     session.add(sub)
-    
+
     if body.transaction_id:
         tx = session.get(Transaction, body.transaction_id)
         if tx:
@@ -154,12 +371,13 @@ def create_subscription(body: SubscriptionCreate, session: Session = Depends(db_
                 match_type="manual",
             )
             session.add(link)
-        
+
     session.commit()
     return {"id": rt.id, "subscription_id": sub.id}
 
+
 @router.post("/bills")
-def create_bill(body: BillCreate, session: Session = Depends(db_session)):
+def create_bill(body: BillCreate, session: Annotated[Session, Depends(db_session)]):
     m_id = body.merchant_id.strip() if body.merchant_id and body.merchant_id.strip() else None
     c_id = body.category_id.strip() if body.category_id and body.category_id.strip() else None
 
@@ -186,7 +404,7 @@ def create_bill(body: BillCreate, session: Session = Depends(db_session)):
         status="active",
     )
     session.add(bill)
-    
+
     if body.transaction_id:
         tx = session.get(Transaction, body.transaction_id)
         if tx:
@@ -197,17 +415,20 @@ def create_bill(body: BillCreate, session: Session = Depends(db_session)):
                 match_type="manual",
             )
             session.add(link)
-        
+
     session.commit()
     return {"id": rt.id, "bill_id": bill.id}
 
+
 @router.post("/{id}/confirm")
-def confirm_recurring(id: str, session: Session = Depends(db_session)):
+def confirm_recurring(id: str, session: Annotated[Session, Depends(db_session)]):
     rt = session.get(RecurringTransaction, id)
     if not rt:
         raise HTTPException(status_code=404)
     rt.status = "active"
-    sub = session.scalars(select(Subscription).where(Subscription.recurring_transaction_id == id)).first()
+    sub = session.scalars(
+        select(Subscription).where(Subscription.recurring_transaction_id == id)
+    ).first()
     if sub:
         sub.status = "active"
     bill = session.scalars(select(Bill).where(Bill.recurring_transaction_id == id)).first()
@@ -216,13 +437,16 @@ def confirm_recurring(id: str, session: Session = Depends(db_session)):
     session.commit()
     return {"status": "ok"}
 
+
 @router.post("/{id}/ignore")
-def ignore_recurring(id: str, session: Session = Depends(db_session)):
+def ignore_recurring(id: str, session: Annotated[Session, Depends(db_session)]):
     rt = session.get(RecurringTransaction, id)
     if not rt:
         raise HTTPException(status_code=404)
     rt.status = "ignored"
-    sub = session.scalars(select(Subscription).where(Subscription.recurring_transaction_id == id)).first()
+    sub = session.scalars(
+        select(Subscription).where(Subscription.recurring_transaction_id == id)
+    ).first()
     if sub:
         sub.status = "ignored"
     bill = session.scalars(select(Bill).where(Bill.recurring_transaction_id == id)).first()
@@ -231,8 +455,11 @@ def ignore_recurring(id: str, session: Session = Depends(db_session)):
     session.commit()
     return {"status": "ok"}
 
+
 @router.patch("/{id}")
-def update_recurring(id: str, body: RecurringUpdate, session: Session = Depends(db_session)):
+def update_recurring(
+    id: str, body: RecurringUpdate, session: Annotated[Session, Depends(db_session)]
+):
     rt = session.get(RecurringTransaction, id)
     if not rt:
         raise HTTPException(status_code=404)
@@ -249,21 +476,33 @@ def update_recurring(id: str, body: RecurringUpdate, session: Session = Depends(
     session.commit()
     return {"status": "ok"}
 
+
 @router.delete("/{id}")
-def delete_recurring(id: str, session: Session = Depends(db_session)):
+def delete_recurring(id: str, session: Annotated[Session, Depends(db_session)]):
     rt = session.get(RecurringTransaction, id)
     if not rt:
         raise HTTPException(status_code=404)
-    session.execute(TransactionRecurringLink.__table__.delete().where(TransactionRecurringLink.recurring_transaction_id == id))
-    session.execute(Subscription.__table__.delete().where(Subscription.recurring_transaction_id == id))
+    session.execute(
+        TransactionRecurringLink.__table__.delete().where(
+            TransactionRecurringLink.recurring_transaction_id == id
+        )
+    )
+    session.execute(
+        Subscription.__table__.delete().where(Subscription.recurring_transaction_id == id)
+    )
     session.execute(Bill.__table__.delete().where(Bill.recurring_transaction_id == id))
     session.delete(rt)
     session.commit()
     return {"status": "ok"}
 
+
 @router.get("/{id}/transactions")
-def get_recurring_transactions(id: str, session: Session = Depends(db_session)):
-    links = session.scalars(select(TransactionRecurringLink).where(TransactionRecurringLink.recurring_transaction_id == id)).all()
+def get_recurring_transactions(id: str, session: Annotated[Session, Depends(db_session)]):
+    links = session.scalars(
+        select(TransactionRecurringLink).where(
+            TransactionRecurringLink.recurring_transaction_id == id
+        )
+    ).all()
     tx_ids = [l.transaction_id for l in links]
     if not tx_ids:
         return {"items": []}

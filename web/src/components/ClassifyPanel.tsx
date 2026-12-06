@@ -44,8 +44,8 @@ export default function ClassifyPanel({
 
   useModalChrome(open, onClose, closeRef);
   const onBackdropClick = useBackdropClose(open, onClose);
-  const { armed: excludeArmed, trigger: triggerExclude } = useConfirm(onExclude);
-  const { armed: reimburseArmed, trigger: triggerReimburse } = useConfirm(onReimburse);
+  const { armed: excludeArmed, trigger: triggerExclude } = useConfirm(onExclude, 6000);
+  const { armed: reimburseArmed, trigger: triggerReimburse } = useConfirm(onReimburse, 6000);
 
   useEffect(() => {
     if (!open) return;
@@ -99,7 +99,7 @@ export default function ClassifyPanel({
 
         <header className="modal-header" style={{ flexShrink: 0, background: "var(--surface)" }}>
           <div>
-            <h2 id={titleId} style={{ fontSize: "1.15rem", fontWeight: 700 }}>
+            <h2 id={titleId}>
               {count === 1 ? "Classify transaction" : `Classify ${count} transactions`}
             </h2>
             <p className="metric-hint">
@@ -383,7 +383,7 @@ export default function ClassifyPanel({
           )}
 
           <section style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid var(--line)" }}>
-            <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>
+            <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>
               Other Actions
             </div>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -399,14 +399,29 @@ export default function ClassifyPanel({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
-                  color: excludeArmed ? "var(--debit, #ef4444)" : "var(--ink-muted)",
-                  border: "1px solid var(--line)",
                   borderRadius: "var(--radius-sm)",
+                  ...(excludeArmed
+                    ? {
+                        color: "var(--danger)",
+                        border: "1px solid var(--danger)",
+                        background: "var(--debit-soft)",
+                        fontWeight: 600,
+                      }
+                    : {
+                        color: "var(--ink-muted)",
+                        border: "1px solid var(--line)",
+                      }),
                 }}
                 title="Exclude: not a valid bank or transaction email. Clears from Needs Review and ignores from spending."
               >
                 <span>🚫</span>
-                <span>{excludeArmed ? "Confirm: Not a transaction" : "Not a transaction"}</span>
+                <span>
+                  {saving
+                    ? "Saving…"
+                    : excludeArmed
+                      ? "Click again to confirm: Not a transaction"
+                      : "Not a transaction"}
+                </span>
               </button>
 
               <button
@@ -421,14 +436,29 @@ export default function ClassifyPanel({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
-                  color: reimburseArmed ? "var(--credit, #10b981)" : "var(--ink-muted)",
-                  border: "1px solid var(--line)",
                   borderRadius: "var(--radius-sm)",
+                  ...(reimburseArmed
+                    ? {
+                        color: "var(--credit)",
+                        border: "1px solid var(--credit)",
+                        background: "var(--credit-soft)",
+                        fontWeight: 600,
+                      }
+                    : {
+                        color: "var(--ink-muted)",
+                        border: "1px solid var(--line)",
+                      }),
                 }}
                 title="Exclude: purchase fronted or repayment received. Excluded from spending and clears Needs Review."
               >
                 <span>🤝</span>
-                <span>{reimburseArmed ? "Confirm: Reimbursement" : "Reimbursement"}</span>
+                <span>
+                  {saving
+                    ? "Saving…"
+                    : reimburseArmed
+                      ? "Click again to confirm: Reimbursement"
+                      : "Reimbursement"}
+                </span>
               </button>
             </div>
           </section>

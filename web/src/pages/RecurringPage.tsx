@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
+import { NavLink } from "react-router-dom";
 import { api, type Subscription, type Bill } from "../api";
 import { formatDate, formatMoney } from "../format";
 import PageHeader from "../components/common/PageHeader";
 import SegmentedControl from "../components/common/SegmentedControl";
+import SurfaceCard from "../components/common/SurfaceCard";
+import MetricCard from "../components/common/MetricCard";
+import EmptyState from "../components/common/EmptyState";
 
 export default function RecurringPage() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -38,28 +42,46 @@ export default function RecurringPage() {
   const showDetected = mobileTab === "all" || mobileTab === "detected";
 
   return (
-    <>
+    <div className="recurring-page-container" style={{ width: "100%", animation: "rise 0.3s ease both" }}>
+      <div className="subpage-pill-strip" role="navigation" aria-label="Cash flow views">
+        <NavLink to="/categories" className="subpage-pill-link">
+          Categories Deep Dive
+        </NavLink>
+        <NavLink to="/recurring" className="subpage-pill-link">
+          Recurring &amp; Subscriptions
+        </NavLink>
+        <NavLink to="/merchants" className="subpage-pill-link">
+          Merchants
+        </NavLink>
+      </div>
+
       <PageHeader
         title="Recurring & Subscriptions"
         subtitle="Automatically detected fixed subscriptions and variable bills based on transaction history."
       />
       
-      <section className="metrics" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
-        <article className="metric">
-          <div className="metric-label">Avg Monthly Subscriptions</div>
-          <div className="metric-value">
-            {formatMoney(totalMonthlySub)}
-          </div>
-          <div className="metric-hint">Fixed, low variance recurring commitments</div>
-        </article>
-        <article className="metric">
-          <div className="metric-label">Expected Variable Bills</div>
-          <div className="metric-value">
-            {formatMoney(totalBillsExpected)}
-          </div>
-          <div className="metric-hint">Based on average past utility & card statements</div>
-        </article>
-      </section>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+          gap: 16,
+          marginBottom: 24,
+        }}
+      >
+        <MetricCard
+          label="Avg Monthly Subscriptions"
+          value={formatMoney(totalMonthlySub)}
+          hint="Fixed, low-variance recurring commitments"
+          valueColor="var(--accent-orange)"
+        />
+        <MetricCard
+          label="Expected Variable Bills"
+          value={formatMoney(totalBillsExpected)}
+          hint="Based on past utility & card statements"
+          valueColor="var(--accent-teal)"
+          variant="hero"
+        />
+      </div>
 
       {/* Mobile Tab Filter */}
       <div className="mobile-recurring-tabs" style={{ display: "none", marginBottom: 16 }}>
@@ -77,102 +99,120 @@ export default function RecurringPage() {
         />
       </div>
 
-      <div className="grid-2">
+      <div className="grid-2" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(400px, 1fr))", gap: 20 }}>
         {showSubs && (
-          <section className="section">
-            <h2>Fixed Subscriptions</h2>
-            <p className="lead">Services with exact recurring amounts.</p>
+          <SurfaceCard variant="standard" padding="md" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div>
+              <h2 className="card-title">Fixed Subscriptions</h2>
+              <p className="card-subtitle" style={{ marginTop: 4 }}>
+                Services with exact recurring amounts.
+              </p>
+            </div>
             {subscriptions.length === 0 ? (
-              <div className="empty">No subscriptions detected.</div>
+              <EmptyState title="No subscriptions detected" description="Recurring subscriptions will appear here as transactions are analyzed." />
             ) : (
-              <div className="table-wrap">
-                <table style={{ minWidth: "100%" }}>
-                  <thead>
-                    <tr>
-                      <th>Service</th>
-                      <th>Freq</th>
-                      <th className="num">Amount</th>
-                      <th>Next Date</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {subscriptions.map(s => (
-                      <tr key={s.id}>
-                        <td style={{ fontWeight: 600 }}>{s.name}</td>
-                        <td style={{ textTransform: "capitalize", fontSize: "0.85rem", color: "var(--ink-muted)" }}>{s.billing_frequency}</td>
-                        <td className="num tx-amount debit">−{formatMoney(s.amount)}</td>
-                        <td className="tx-date">{s.next_billing_date ? formatDate(s.next_billing_date) : "—"}</td>
+              <SurfaceCard padding="none" style={{ overflow: "hidden" }}>
+                <div className="table-scroll-container table-scroll-compact">
+                  <table style={{ minWidth: "100%" }}>
+                    <thead>
+                      <tr>
+                        <th>Service</th>
+                        <th>Freq</th>
+                        <th className="num">Amount</th>
+                        <th>Next Date</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {subscriptions.map(s => (
+                        <tr key={s.id}>
+                          <td style={{ fontWeight: 600 }}>{s.name}</td>
+                          <td style={{ textTransform: "capitalize", fontSize: "0.82rem", color: "var(--ink-muted)" }}>{s.billing_frequency}</td>
+                          <td className="num tx-amount debit">−{formatMoney(s.amount)}</td>
+                          <td className="tx-date" style={{ fontSize: "0.82rem" }}>{s.next_billing_date ? formatDate(s.next_billing_date) : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </SurfaceCard>
             )}
-          </section>
+          </SurfaceCard>
         )}
 
         {showBills && (
-          <section className="section">
-            <h2>Variable Bills</h2>
-            <p className="lead">Recurring payments with varying monthly amounts.</p>
+          <SurfaceCard variant="standard" padding="md" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div>
+              <h2 className="card-title">Variable Bills</h2>
+              <p className="card-subtitle" style={{ marginTop: 4 }}>
+                Recurring payments with varying monthly amounts.
+              </p>
+            </div>
             {bills.length === 0 ? (
-              <div className="empty">No variable bills detected.</div>
+              <EmptyState title="No variable bills detected" description="Periodic utilities and card statements will appear here." />
             ) : (
-              <div className="table-wrap">
+              <SurfaceCard padding="none" style={{ overflow: "hidden" }}>
+                <div className="table-scroll-container table-scroll-compact">
+                  <table style={{ minWidth: "100%" }}>
+                    <thead>
+                      <tr>
+                        <th>Biller</th>
+                        <th>Freq</th>
+                        <th className="num">Avg Amount</th>
+                        <th>Due Date</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bills.map(b => (
+                        <tr key={b.id}>
+                          <td style={{ fontWeight: 600 }}>{b.name}</td>
+                          <td style={{ textTransform: "capitalize", fontSize: "0.82rem", color: "var(--ink-muted)" }}>{b.frequency}</td>
+                          <td className="num tx-amount debit">−{formatMoney(b.expected_amount)}</td>
+                          <td className="tx-date" style={{ color: b.due_date ? "var(--warn)" : "var(--ink-muted)", fontSize: "0.82rem" }}>
+                            {b.due_date ? formatDate(b.due_date) : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </SurfaceCard>
+            )}
+          </SurfaceCard>
+        )}
+
+        {showDetected && detected.length > 0 && (
+          <SurfaceCard variant="standard" padding="md" style={{ gridColumn: "1 / -1", marginTop: 8 }}>
+            <div>
+              <h2 className="card-title">Detected Recurring Candidates</h2>
+              <p className="card-subtitle" style={{ marginTop: 4 }}>
+                Transactions identified as candidate recurring commitments.
+              </p>
+            </div>
+            <SurfaceCard padding="none" style={{ overflow: "hidden", marginTop: 12 }}>
+              <div className="table-scroll-container table-scroll-compact">
                 <table style={{ minWidth: "100%" }}>
                   <thead>
                     <tr>
-                      <th>Biller</th>
+                      <th>Merchant / Name</th>
                       <th>Freq</th>
-                      <th className="num">Avg Amount</th>
-                      <th>Due Date</th>
+                      <th className="num">Expected Amount</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {bills.map(b => (
-                      <tr key={b.id}>
-                        <td style={{ fontWeight: 600 }}>{b.name}</td>
-                        <td style={{ textTransform: "capitalize", fontSize: "0.85rem", color: "var(--ink-muted)" }}>{b.frequency}</td>
-                        <td className="num tx-amount debit">−{formatMoney(b.expected_amount)}</td>
-                        <td className="tx-date" style={{ color: b.due_date ? "var(--warn)" : "var(--ink-muted)" }}>
-                          {b.due_date ? formatDate(b.due_date) : "—"}
-                        </td>
+                    {detected.map((d, i) => (
+                      <tr key={d.id || i}>
+                        <td style={{ fontWeight: 600 }}>{d.name}</td>
+                        <td style={{ textTransform: "capitalize", fontSize: "0.82rem", color: "var(--ink-muted)" }}>{d.frequency}</td>
+                        <td className="num tx-amount debit">−{formatMoney(d.expected_amount)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            )}
-          </section>
-        )}
-
-        {showDetected && detected.length > 0 && (
-          <section className="section" style={{ gridColumn: "1 / -1", marginTop: 12 }}>
-            <h2>Detected Recurring Candidates</h2>
-            <p className="lead">Transactions identified as candidate recurring commitments.</p>
-            <div className="table-wrap">
-              <table style={{ minWidth: "100%" }}>
-                <thead>
-                  <tr>
-                    <th>Merchant / Name</th>
-                    <th>Freq</th>
-                    <th className="num">Expected Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {detected.map((d, i) => (
-                    <tr key={d.id || i}>
-                      <td style={{ fontWeight: 600 }}>{d.name}</td>
-                      <td style={{ textTransform: "capitalize", fontSize: "0.85rem", color: "var(--ink-muted)" }}>{d.frequency}</td>
-                      <td className="num tx-amount debit">−{formatMoney(d.expected_amount)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+            </SurfaceCard>
+          </SurfaceCard>
         )}
       </div>
-    </>
+    </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useSearchParams } from "react-router-dom";
+import { NavLink, useSearchParams } from "react-router-dom";
 import {
   api,
   type Account,
@@ -17,7 +17,10 @@ import SortHeader from "../components/SortHeader";
 import TransactionDetailModal from "../components/TransactionDetailModal";
 import PageHeader from "../components/common/PageHeader";
 import AccountBadge from "../components/common/AccountBadge";
+import SurfaceCard from "../components/common/SurfaceCard";
+import EmptyState from "../components/common/EmptyState";
 import { getCategoryIcon } from "../utils/categoryIcons";
+import { useToast } from "../hooks/useToast";
 import { formatDate, formatMoney } from "../format";
 
 type Props = {
@@ -233,6 +236,7 @@ function merchantLabel(tx: Transaction): string | null {
 }
 
 export default function TransactionsPage({ needsReview = false }: Props) {
+  const { showToast } = useToast();
   const [searchParams] = useSearchParams();
   const [items, setItems] = useState<Transaction[]>([]);
   const [total, setTotal] = useState(0);
@@ -579,8 +583,16 @@ export default function TransactionsPage({ needsReview = false }: Props) {
       const ids = panelTargets.map((tx) => tx.id);
       await api.excludeTransactions(ids);
       applyRemoved(ids);
+      showToast(
+        ids.length === 1
+          ? "Marked as not a transaction and excluded from spending"
+          : `Excluded ${ids.length} non-transactions from spending`,
+        "success"
+      );
     } catch (err) {
-      setPanelError(err instanceof Error ? err.message : "Failed to exclude");
+      const msg = err instanceof Error ? err.message : "Failed to exclude";
+      setPanelError(msg);
+      showToast(msg, "error");
     } finally {
       setSaving(false);
     }
@@ -594,8 +606,14 @@ export default function TransactionsPage({ needsReview = false }: Props) {
       const ids = panelTargets.map((tx) => tx.id);
       await api.markReimbursed(ids);
       applyRemoved(ids);
+      showToast(
+        ids.length === 1 ? "Marked as reimbursed" : `Marked ${ids.length} transactions as reimbursed`,
+        "success"
+      );
     } catch (err) {
-      setPanelError(err instanceof Error ? err.message : "Failed to mark as reimbursed");
+      const msg = err instanceof Error ? err.message : "Failed to mark as reimbursed";
+      setPanelError(msg);
+      showToast(msg, "error");
     } finally {
       setSaving(false);
     }
@@ -610,6 +628,10 @@ export default function TransactionsPage({ needsReview = false }: Props) {
       for (const id of ids) next.delete(id);
       return next;
     });
+    if (detailTx && removed.has(detailTx.id)) {
+      setDetailOpen(false);
+      setDetailTx(null);
+    }
     setPanelOpen(false);
     setPanelTargets([]);
   }
@@ -722,7 +744,19 @@ export default function TransactionsPage({ needsReview = false }: Props) {
   const totalPages = Math.ceil(total / pageSize) || 1;
 
   return (
-    <section className="panel section" style={{ maxWidth: 1160, margin: "0 auto" }}>
+    <section className="transactions-page-container" style={{ width: "100%", animation: "rise 0.3s ease both" }}>
+      <div className="subpage-pill-strip" role="navigation" aria-label="Transaction views">
+        <NavLink to="/transactions" end className="subpage-pill-link">
+          Classified
+        </NavLink>
+        <NavLink to="/review" className="subpage-pill-link">
+          Needs Review
+        </NavLink>
+        <NavLink to="/data-issues" className="subpage-pill-link">
+          Data Issues
+        </NavLink>
+      </div>
+
       {/* Header */}
       <PageHeader
         title={needsReview ? "Needs Review" : "Classified Transactions"}
@@ -736,8 +770,9 @@ export default function TransactionsPage({ needsReview = false }: Props) {
       {/* ───────────────────────────────────────────────────────────── */}
       {/* STICKY FILTER BAR                                             */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="sticky-filters">
-        {/* Top Search & Action Bar */}
+      <div className="sticky-filters" style={{ background: "transparent", borderBottom: "none", padding: "0 0 16px 0" }}>
+        <SurfaceCard variant="standard" padding="sm" style={{ boxShadow: "var(--shadow-sm)" }}>
+          {/* Top Search & Action Bar */}
         <div style={{ display: "flex", gap: "8px", alignItems: "center", width: "100%" }}>
           {/* Search Box */}
           <div style={{ flex: "1 1 240px", minWidth: "160px" }}>
@@ -1063,6 +1098,7 @@ export default function TransactionsPage({ needsReview = false }: Props) {
             </select>
           )}
         </div>
+        </SurfaceCard>
       </div>
 
       {/* Review Bulk Action Bar (Needs Review mode) */}
@@ -1091,15 +1127,18 @@ export default function TransactionsPage({ needsReview = false }: Props) {
       {/* TRANSACTION TABLE / LIST                                      */}
       {/* ───────────────────────────────────────────────────────────── */}
       {items.length === 0 ? (
-        <div className="empty" style={{ padding: "36px 0" }}>
-          {needsReview
-            ? "Nothing left to review. All transactions are classified."
-            : "No transactions found matching your filter criteria."}
-        </div>
+        <EmptyState
+          title={needsReview ? "Nothing left to review" : "No transactions found"}
+          description={
+            needsReview
+              ? "All transactions have been classified and verified."
+              : "No transactions match your search and filter criteria. Try adjusting your query or date range."
+          }
+        />
       ) : (
-        <div className="table-wrap">
-          {/* Desktop Table View (>= 768px) */}
-          <div className="tx-table-desktop">
+        <SurfaceCard padding="none" style={{ overflow: "hidden", marginBottom: 20 }}>
+          {/* Desktop Table View (>= 768px) with internal scrolling and sticky headers */}
+          <div className="tx-table-desktop table-scroll-container">
             <table>
               <thead>
                 <tr>
@@ -1162,7 +1201,7 @@ export default function TransactionsPage({ needsReview = false }: Props) {
                       </td>
 
                       {/* Merchant & Description (Two-line structure with ellipsis) */}
-                      <td style={{ maxWidth: 280, paddingRight: 16 }}>
+                      <td style={{ maxWidth: 280 }}>
                         <div
                           style={{
                             fontWeight: 600,
@@ -1194,7 +1233,7 @@ export default function TransactionsPage({ needsReview = false }: Props) {
                       </td>
 
                       {/* Category & Subcategory + Quick Edit Button */}
-                      <td style={{ minWidth: 160, maxWidth: 240, paddingRight: 12 }}>
+                      <td style={{ minWidth: 160, maxWidth: 240 }}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
                           <div style={{ minWidth: 0, flex: "1 1 auto" }}>
                             {tx.category ? (
@@ -1205,7 +1244,7 @@ export default function TransactionsPage({ needsReview = false }: Props) {
                                     alignItems: "center",
                                     gap: 6,
                                     fontWeight: 600,
-                                    fontSize: "14px",
+                                    fontSize: "var(--text-base)",
                                     color: "var(--ink)",
                                     lineHeight: 1.25,
                                   }}
@@ -1214,7 +1253,7 @@ export default function TransactionsPage({ needsReview = false }: Props) {
                                     style={{
                                       width: 20,
                                       minWidth: 20,
-                                      fontSize: "14px",
+                                      fontSize: "var(--text-base)",
                                       lineHeight: 1,
                                       display: "inline-flex",
                                       alignItems: "center",
@@ -1239,7 +1278,7 @@ export default function TransactionsPage({ needsReview = false }: Props) {
                                 {tx.subcategory && (
                                   <div
                                     style={{
-                                      fontSize: "12px",
+                                      fontSize: "var(--text-xs)",
                                       color: "var(--ink-muted)",
                                       fontWeight: 400,
                                       marginTop: 1,
@@ -1256,7 +1295,7 @@ export default function TransactionsPage({ needsReview = false }: Props) {
                                 )}
                               </>
                             ) : (
-                              <div style={{ color: "var(--ink-muted)", fontSize: "14px", fontWeight: 400 }}>
+                              <div style={{ color: "var(--ink-muted)", fontSize: "var(--text-base)", fontWeight: 400 }}>
                                 Uncategorized
                               </div>
                             )}
@@ -1664,11 +1703,11 @@ export default function TransactionsPage({ needsReview = false }: Props) {
               justifyContent: "space-between",
               alignItems: "center",
               gap: 12,
-              marginTop: 14,
-              padding: "10px 14px",
+              marginTop: 0,
+              padding: "12px 18px",
               background: "var(--surface)",
-              border: "1px solid var(--line)",
-              borderRadius: "var(--radius-sm)",
+              borderTop: "1px solid var(--border)",
+              borderRadius: "0 0 var(--radius-md) var(--radius-md)",
               fontSize: "0.85rem",
             }}
           >
@@ -1750,8 +1789,8 @@ export default function TransactionsPage({ needsReview = false }: Props) {
               )}
             </div>
           </div>
-        </div>
-      )}
+        </SurfaceCard>
+    )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODALS                                                        */}
@@ -1766,6 +1805,7 @@ export default function TransactionsPage({ needsReview = false }: Props) {
           setDetailTx(null);
         }}
         onClassify={(tx) => {
+          setDetailOpen(false);
           openClassify([tx]);
         }}
         onViewEmail={(tx) => {

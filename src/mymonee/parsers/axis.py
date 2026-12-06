@@ -15,29 +15,29 @@ from mymonee.parsers.extract import (
     parse_date_near_amount,
 )
 
-AXIS_SENDER = re.compile(r"alerts@axis\.bank\.in|axis\.bank\.in", re.I)
+AXIS_SENDER = re.compile(r"alerts@axis\.bank\.in|axis\.bank\.in", re.IGNORECASE)
 
 # "by NEFT/CHASH00000000000/Sala" or "by ACH-DR-RASMEC KOMPALLY-NOD"
 CHANNEL_REF = re.compile(
     r"\b((?:NEFT|IMPS|RTGS|ACH(?:-DR|-CR)?|UPILITE|UPI(?:/[A-Za-z0-9]+)?)\s*[-/]\s*[A-Za-z0-9/.\-& ]{2,100})",
-    re.I,
+    re.IGNORECASE,
 )
-SALARY_REF = re.compile(r"(?:NEFT|IMPS|RTGS)\s*/[A-Za-z0-9/.\- ]*?\bSala(?:ry)?\b", re.I)
+SALARY_REF = re.compile(r"(?:NEFT|IMPS|RTGS)\s*/[A-Za-z0-9/.\- ]*?\bSala(?:ry)?\b", re.IGNORECASE)
 CREDITED_WITH = re.compile(
     r"credited with\s*INR\s*([0-9,]+\.?[0-9]*|\.[0-9]+)",
-    re.I,
+    re.IGNORECASE,
 )
 AMOUNT_CREDITED = re.compile(
     r"Amount Credited:\s*INR\s*([0-9,]+\.?[0-9]*|\.[0-9]+)",
-    re.I,
+    re.IGNORECASE,
 )
 DEBITED_WITH = re.compile(
     r"(?:debited with|Amount Debited:)\s*INR\s*([0-9,]+\.?[0-9]*|\.[0-9]+)",
-    re.I,
+    re.IGNORECASE,
 )
 DECLINED_ALERT = re.compile(
     r"\bdeclined\b|transaction attempt.{0,100}declined|has been declined",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -49,33 +49,45 @@ def is_axis_declined_alert(subject: str, text: str) -> bool:
 def extract_axis_merchant(text: str) -> str | None:
     """Extract merchant name from Axis Bank credit card or debit alerts."""
     # 1. Explicit 'Merchant Name:' block
-    m = re.search(r"Merchant\s*Name\s*[:\-]?\s*[\n\r]*\s*([^\n\r\t]+)", text, re.I)
+    m = re.search(r"Merchant\s*Name\s*[:\-]?\s*[\n\r]*\s*([^\n\r\t]+)", text, re.IGNORECASE)
     if m:
         val = m.group(1).strip()
-        val = re.split(r"(?:Axis\s+Bank|Credit\s+Card|Date\s*&|Available\s+Limit|Total\s+Credit|Info[:\s])", val, flags=re.I)[0].strip()
+        val = re.split(
+            r"(?:Axis\s+Bank|Credit\s+Card|Date\s*&|Available\s+Limit|Total\s+Credit|Info[:\s])",
+            val,
+            flags=re.IGNORECASE,
+        )[0].strip()
         if val and not val.lower().startswith(("axis bank", "inr", "dear ", "credit card")):
             return val
 
     # 2. 'spent ... at <Merchant>'
-    m = re.search(r"spent\s+.*?\s+at\s+([^\n\r\t,]+?)(?:\s+on\s+\d{2}|\s+using|\s+with|\s*$)", text, re.I)
+    m = re.search(
+        r"spent\s+.*?\s+at\s+([^\n\r\t,]+?)(?:\s+on\s+\d{2}|\s+using|\s+with|\s*$)",
+        text,
+        re.IGNORECASE,
+    )
     if m:
         val = m.group(1).strip()
-        val = re.split(r"(?:Axis\s+Bank|Credit\s+Card|Date\s*&|Available\s+Limit)", val, flags=re.I)[0].strip()
+        val = re.split(
+            r"(?:Axis\s+Bank|Credit\s+Card|Date\s*&|Available\s+Limit)", val, flags=re.IGNORECASE
+        )[0].strip()
         if val and not val.lower().startswith(("axis bank", "inr", "credit card")):
             return val
 
     # 3. 'at <Merchant> on <Date>'
-    m = re.search(r"\bat\s+([^\n\r\t,]+?)\s+on\s+\d{2}[-/]\d{2}[-/]\d{4}", text, re.I)
+    m = re.search(r"\bat\s+([^\n\r\t,]+?)\s+on\s+\d{2}[-/]\d{2}[-/]\d{4}", text, re.IGNORECASE)
     if m:
         val = m.group(1).strip()
         if val and not val.lower().startswith(("axis bank", "inr", "credit card")):
             return val
 
     # 4. Info: <Merchant>
-    m = re.search(r"\bInfo\s*[:\-]\s*([^\n\r\t]+)", text, re.I)
+    m = re.search(r"\bInfo\s*[:\-]\s*([^\n\r\t]+)", text, re.IGNORECASE)
     if m:
         val = m.group(1).strip()
-        val = re.split(r"(?:Axis\s+Bank|Credit\s+Card|Date\s*&|Available\s+Limit)", val, flags=re.I)[0].strip()
+        val = re.split(
+            r"(?:Axis\s+Bank|Credit\s+Card|Date\s*&|Available\s+Limit)", val, flags=re.IGNORECASE
+        )[0].strip()
         if val and not val.lower().startswith(("axis bank", "inr", "credit card")):
             return val
 
@@ -90,13 +102,13 @@ def _clean_channel_ref(raw: str) -> str:
 
 def extract_axis_channel_ref(text: str) -> str | None:
     # 1. Explicit 'Transaction Info:' field in Axis alert emails
-    m_info = re.search(r"Transaction\s*Info\s*[:\-]?\s*[\n\r]*\s*([^\n\r\t]+)", text, re.I)
+    m_info = re.search(r"Transaction\s*Info\s*[:\-]?\s*[\n\r]*\s*([^\n\r\t]+)", text, re.IGNORECASE)
     if m_info:
         val = m_info.group(1).strip()
         val = re.split(
             r"(?:Available\s+Limit|Total\s+Credit|Date\s*&|Account\s*Number|\.\s+To\s+check|\.\s+If|\.\s+Feel|\s+&nbsp;)",
             val,
-            flags=re.I,
+            flags=re.IGNORECASE,
         )[0].strip()
         if val and not val.lower().startswith(("dear ", "inr ", "axis bank")):
             return _clean_channel_ref(val)
@@ -118,7 +130,7 @@ def classify_axis_credit(channel_ref: str | None, text: str) -> dict:
 
     Income is salary only. Pay-period mapping (dashboard): late-month credit
     → next month; day 1–2 credit → current month (delayed payroll).
-       """
+    """
     blob = f"{channel_ref or ''} {text}"
     if SALARY_REF.search(blob):
         return {
@@ -139,7 +151,7 @@ def classify_axis_credit(channel_ref: str | None, text: str) -> dict:
             "needs_review": False,
         }
 
-    if re.search(r"\b(refund|reversal|chargeback|cashback)\b|/REFU\b", blob, re.I):
+    if re.search(r"\b(refund|reversal|chargeback|cashback)\b|/REFU\b", blob, re.IGNORECASE):
         return {
             "transaction_type": "refund",
             "is_transfer": False,
@@ -149,7 +161,10 @@ def classify_axis_credit(channel_ref: str | None, text: str) -> dict:
             "subcategory_slug": "refund",
             "classification_source": "rule",
             "classification_confidence": 0.8,
-            "classification_signals": {"rule": "axis_credit_refund_keyword", "channel_ref": channel_ref},
+            "classification_signals": {
+                "rule": "axis_credit_refund_keyword",
+                "channel_ref": channel_ref,
+            },
             "needs_review": True,
         }
 
@@ -198,8 +213,18 @@ class AxisBankParser:
         subject = email.subject or ""
         if not AXIS_SENDER.search(sender):
             return 0.0
-        if re.search(r"statements@|cc\.statements@", sender, re.I) or "statement" in subject.lower():
+        if (
+            re.search(r"statements@|cc\.statements@", sender, re.IGNORECASE)
+            or "statement" in subject.lower()
+        ):
             return 0.0  # Handled exclusively by Statement Vault, never as raw email txs
+        if re.search(
+            r"important information regarding|contactless limit|tap more abroad|"
+            r"conversion initiated|update on applicable charges",
+            subject,
+            re.IGNORECASE,
+        ):
+            return 0.0
         text = combined_text(email.subject, email.body_text, email.body_html)
         if is_axis_declined_alert(subject, text):
             return 0.98
@@ -207,10 +232,14 @@ class AxisBankParser:
             r"credit transaction alert|debit transaction alert|was credited|was debited|"
             r"credited with|Amount Credited|Amount Debited|spent on credit card",
             text,
-            re.I,
+            re.IGNORECASE,
         ):
             return 0.95
-        if parse_amount(text):
+        if parse_amount(text) and re.search(
+            r"\b(?:debited|credited|spent|paid|payment|transaction|txn|refund|reversed)\b",
+            text,
+            re.IGNORECASE,
+        ):
             return 0.6
         return 0.0
 
@@ -254,19 +283,25 @@ class AxisBankParser:
         direction = "credit"
         amount: Decimal | None = None
 
-        if re.search(r"credit transaction alert|was credited|Amount Credited|credited with", text, re.I):
+        if re.search(
+            r"credit transaction alert|was credited|Amount Credited|credited with",
+            text,
+            re.IGNORECASE,
+        ):
             direction = "credit"
             for pat in (CREDITED_WITH, AMOUNT_CREDITED):
                 m = pat.search(text)
                 if m:
                     amount = Decimal(m.group(1).replace(",", ""))
                     break
-        elif re.search(r"debit transaction alert|was debited|Amount Debited|debited with", text, re.I):
+        elif re.search(
+            r"debit transaction alert|was debited|Amount Debited|debited with", text, re.IGNORECASE
+        ):
             direction = "debit"
             m = DEBITED_WITH.search(text)
             if m:
                 amount = Decimal(m.group(1).replace(",", ""))
-        elif re.search(r"spent on credit card", subject, re.I):
+        elif re.search(r"spent on credit card", subject, re.IGNORECASE):
             direction = "debit"
             amount = parse_amount(text)
 
@@ -280,7 +315,7 @@ class AxisBankParser:
             return []
 
         channel_ref = extract_axis_channel_ref(text)
-        
+
         merchant_raw = None
         payment_method = "card" if "credit card" in subject.lower() else None
 
@@ -336,9 +371,23 @@ class AxisBankParser:
                 }
             )
         elif (
-            re.search(r"credit.?card payment|by CreditCard|cc[- ]?payment", text, re.I)
-            or (channel_ref and re.search(r"\b(?:scapia|cred(?:\s+app|\s+club)?|ccbill|billdesk|creditcard)\b", channel_ref, re.I))
-            or (merchant_raw and re.search(r"^(?:scapia|cred(?:\s+app|\s+club)?|credit\s*card\s*payment|billdesk)$", merchant_raw, re.I))
+            re.search(r"credit.?card payment|by CreditCard|cc[- ]?payment", text, re.IGNORECASE)
+            or (
+                channel_ref
+                and re.search(
+                    r"\b(?:scapia|cred(?:\s+app|\s+club)?|ccbill|billdesk|creditcard)\b",
+                    channel_ref,
+                    re.IGNORECASE,
+                )
+            )
+            or (
+                merchant_raw
+                and re.search(
+                    r"^(?:scapia|cred(?:\s+app|\s+club)?|credit\s*card\s*payment|billdesk)$",
+                    merchant_raw,
+                    re.IGNORECASE,
+                )
+            )
         ):
             enrichment.update(
                 {

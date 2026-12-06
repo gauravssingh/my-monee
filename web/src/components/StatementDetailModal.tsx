@@ -9,7 +9,7 @@ import { openInGmail } from "../utils/gmail";
 import Badge from "./common/Badge";
 import SegmentedControl from "./common/SegmentedControl";
 import AccountBadge from "./common/AccountBadge";
-import { IconCheck, IconAlertTriangle, IconLock, IconSparkles } from "./common/Icons";
+import { IconCheck, IconAlertTriangle, IconLock, IconSparkles, IconFileOff } from "./common/Icons";
 
 function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
@@ -79,6 +79,8 @@ function getStatusBadge(status: string, validationStatus?: string | null) {
     case "INVALID_PDF":
     case "DOWNLOAD_FAILED":
       return <Badge variant="danger">Failed</Badge>;
+    case "NOT_A_STATEMENT":
+      return <Badge variant="neutral">Not a Statement</Badge>;
     default:
       return <Badge variant="neutral">{status}</Badge>;
   }
@@ -108,6 +110,8 @@ export function StatementDetailModal({
   const [unlocking, setUnlocking] = useState(false);
   const [reExtracting, setReExtracting] = useState(false);
   const [reconciling, setReconciling] = useState(false);
+  const [flaggingNotStatement, setFlaggingNotStatement] = useState(false);
+  const [confirmingNotStatement, setConfirmingNotStatement] = useState(false);
   const [updatingMatch, setUpdatingMatch] = useState(false);
   const [importingTxId, setImportingTxId] = useState<string | null>(null);
   const [importingBundle, setImportingBundle] = useState(false);
@@ -125,6 +129,7 @@ export function StatementDetailModal({
     setActiveStatement(statement);
     setPassword("");
     setReconFilter("ALL");
+    setConfirmingNotStatement(false);
     setSelectedReviewTx(null);
   }
 
@@ -253,6 +258,21 @@ export function StatementDetailModal({
     }
   };
 
+  const handleFlagNotAStatement = async () => {
+    setFlaggingNotStatement(true);
+    try {
+      const res = await api.flagNotAStatement(currentStmt.id);
+      setConfirmingNotStatement(false);
+      showToast("Dismissed — flagged as not a statement", "success");
+      if (onStatementUpdated) onStatementUpdated(res.statement);
+      onClose();
+    } catch (err: any) {
+      showToast(err.message || "Failed to dismiss statement", "error");
+    } finally {
+      setFlaggingNotStatement(false);
+    }
+  };
+
   const handleConfirmMatch = async (tx: StatementTransaction) => {
     setUpdatingMatch(true);
     try {
@@ -376,10 +396,6 @@ export function StatementDetailModal({
             <h2
               id={titleId}
               style={{
-                margin: 0,
-                fontSize: "1.1rem",
-                fontWeight: 650,
-                color: "var(--ink)",
                 whiteSpace: "nowrap",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
@@ -422,6 +438,45 @@ export function StatementDetailModal({
                   {reconciling ? "Reconciling..." : "✓ Reconcile"}
                 </button>
               </>
+            )}
+            {currentStmt.status !== "NOT_A_STATEMENT" && (
+              confirmingNotStatement ? (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 8px", borderRadius: "var(--radius-sm)", background: "color-mix(in srgb, var(--danger) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--danger) 30%, transparent)" }}>
+                  <span style={{ fontSize: "0.75rem", color: "var(--danger)", fontWeight: 500 }}>
+                    Dismiss as not a statement?
+                  </span>
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    disabled={flaggingNotStatement}
+                    onClick={handleFlagNotAStatement}
+                    style={{ fontSize: "0.74rem", padding: "2px 8px", color: "var(--danger)", fontWeight: 600 }}
+                  >
+                    {flaggingNotStatement ? "..." : "Confirm"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    disabled={flaggingNotStatement}
+                    onClick={() => setConfirmingNotStatement(false)}
+                    style={{ fontSize: "0.74rem", padding: "2px 6px" }}
+                  >
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn quiet icon-btn"
+                  disabled={flaggingNotStatement}
+                  onClick={() => setConfirmingNotStatement(true)}
+                  style={{ width: 32, height: 32, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--danger)" }}
+                  title="Flag as Not a Statement & dismiss"
+                  aria-label="Flag as Not a Statement and dismiss"
+                >
+                  <IconFileOff size={16} />
+                </button>
+              )
             )}
             <button ref={closeRef} type="button" className="btn icon-btn" onClick={onClose} aria-label="Close modal">
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -470,6 +525,31 @@ export function StatementDetailModal({
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <strong style={{ color: "var(--ink)" }}>₹{currentStmt.total_amount_due.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
                 <span style={{ color: "var(--ink-muted)", fontSize: "0.78rem" }}>{isBank ? "closing balance" : "due"}</span>
+              </span>
+            )}
+            {!isBank && currentStmt.payment_status && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: "0.78rem",
+                  color:
+                    currentStmt.payment_status === "PAID"
+                      ? "var(--credit)"
+                      : currentStmt.payment_status === "UNPAID"
+                      ? "var(--danger)"
+                      : "var(--ink-muted)",
+                  fontWeight: 500,
+                }}
+              >
+                {currentStmt.payment_status === "PAID"
+                  ? `✓ Paid${currentStmt.paid_amount != null ? ` ₹${currentStmt.paid_amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}` : ""}${currentStmt.matched_payments?.[0]?.account_name ? ` via ${currentStmt.matched_payments[0].account_name}` : ""}`
+                  : currentStmt.payment_status === "PARTIAL"
+                  ? `Partial ₹${(currentStmt.paid_amount ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                  : currentStmt.payment_status === "NO_DUE"
+                  ? "No due"
+                  : "Unpaid"}
               </span>
             )}
             {currentStmt.source_email_id ? (

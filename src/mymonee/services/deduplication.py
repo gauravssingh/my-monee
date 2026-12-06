@@ -12,6 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mymonee.db.models import (
+    Account,
+    Category,
+    Posting,
+    Subcategory,
     Transaction,
     TransactionLink,
     utcnow,
@@ -48,6 +52,36 @@ class DuplicateCandidate:
     primary_source: str
     duplicate_source: str
     time_diff_seconds: int
+    primary_category: str | None = None
+    primary_subcategory: str | None = None
+    primary_needs_review: bool = False
+    primary_account: str | None = None
+    duplicate_category: str | None = None
+    duplicate_subcategory: str | None = None
+    duplicate_needs_review: bool = False
+    duplicate_account: str | None = None
+
+
+def _format_account_display(acc: Account) -> str:
+    if acc.card_last4:
+        return f"{acc.name} (•••• {acc.card_last4.strip()})"
+    if acc.account_number_masked:
+        digits = "".join(ch for ch in acc.account_number_masked if ch.isdigit())
+        if len(digits) >= 4:
+            return f"{acc.name} (•••• {digits[-4:]})"
+    return acc.name
+
+
+def _resolve_tx_account(tx: Transaction, event_accounts: dict[str, str]) -> str | None:
+    if tx.financial_event_id and tx.financial_event_id in event_accounts:
+        return event_accounts[tx.financial_event_id]
+    if tx.account:
+        return tx.account
+    if tx.card:
+        return f"Card •••• {tx.card.strip()}"
+    if tx.payment_method:
+        return tx.payment_method
+    return None
 
 
 def find_duplicate_candidates(
@@ -66,6 +100,21 @@ def find_duplicate_candidates(
         )
         .order_by(Transaction.transaction_date.desc())
     ).all()
+
+    categories_by_id = {c.id: c.name for c in session.scalars(select(Category)).all()}
+    subcategories_by_id = {s.id: s.name for s in session.scalars(select(Subcategory)).all()}
+    accounts_by_id = {a.id: a for a in session.scalars(select(Account)).all()}
+    event_ids = [t.financial_event_id for t in txs if t.financial_event_id]
+    event_accounts: dict[str, str] = {}
+    if event_ids:
+        for ev_id, acc_id in session.execute(
+            select(Posting.event_id, Posting.account_id).where(
+                Posting.event_id.in_(event_ids),
+                Posting.account_id.is_not(None),
+            )
+        ).all():
+            if ev_id not in event_accounts and acc_id in accounts_by_id:
+                event_accounts[ev_id] = _format_account_display(accounts_by_id[acc_id])
 
     candidates: list[DuplicateCandidate] = []
     seen_pairs: set[tuple[str, str]] = set()
@@ -158,6 +207,14 @@ def find_duplicate_candidates(
                         primary_source=primary.source,
                         duplicate_source=duplicate.source,
                         time_diff_seconds=int(time_diff),
+                        primary_category=categories_by_id.get(primary.category_id) if primary.category_id else None,
+                        primary_subcategory=subcategories_by_id.get(primary.subcategory_id) if primary.subcategory_id else None,
+                        primary_needs_review=bool(primary.needs_review),
+                        primary_account=_resolve_tx_account(primary, event_accounts),
+                        duplicate_category=categories_by_id.get(duplicate.category_id) if duplicate.category_id else None,
+                        duplicate_subcategory=subcategories_by_id.get(duplicate.subcategory_id) if duplicate.subcategory_id else None,
+                        duplicate_needs_review=bool(duplicate.needs_review),
+                        duplicate_account=_resolve_tx_account(duplicate, event_accounts),
                     )
                 )
 

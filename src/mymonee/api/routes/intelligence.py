@@ -49,6 +49,14 @@ def list_duplicates(
             "primary_source": c.primary_source,
             "duplicate_source": c.duplicate_source,
             "time_diff_seconds": c.time_diff_seconds,
+            "primary_category": c.primary_category,
+            "primary_subcategory": c.primary_subcategory,
+            "primary_needs_review": c.primary_needs_review,
+            "primary_account": c.primary_account,
+            "duplicate_category": c.duplicate_category,
+            "duplicate_subcategory": c.duplicate_subcategory,
+            "duplicate_needs_review": c.duplicate_needs_review,
+            "duplicate_account": c.duplicate_account,
         }
         for c in candidates
     ]

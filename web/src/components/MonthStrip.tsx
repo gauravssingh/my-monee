@@ -5,6 +5,7 @@ interface MonthStripProps {
   month: number; // 1-12
   onChange: (year: number, month: number) => void;
   disabled?: boolean;
+  variant?: "light" | "dark";
 }
 
 interface MonthItem {
@@ -18,7 +19,13 @@ interface MonthItem {
   isSelected: boolean;
 }
 
-export default function MonthStrip({ year, month, onChange, disabled }: MonthStripProps) {
+export default function MonthStrip({
+  year,
+  month,
+  onChange,
+  disabled,
+  variant = "light",
+}: MonthStripProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const isProgrammaticScroll = useRef(false);
@@ -209,7 +216,7 @@ export default function MonthStrip({ year, month, onChange, disabled }: MonthStr
   }
 
   return (
-    <div className="month-strip-container">
+    <div className={`month-strip-container ${variant === "dark" ? "month-strip-dark" : ""}`.trim()}>
       <div className="month-strip-main">
         {/* Left chevron */}
         <button

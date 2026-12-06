@@ -28,7 +28,16 @@ from mymonee.ingestion.gmail.oauth import (
     is_connected,
     start_oauth,
 )
-from mymonee.ingestion.pipeline import run_ingestion_pipeline, run_ingestion_result_dict
+from mymonee.ingestion.pipeline import (
+    gmail_sync_lock,
+    run_ingestion_pipeline,
+    run_ingestion_result_dict,
+)
+from mymonee.scheduler.worker import (
+    get_gmail_auto_sync_preference,
+    is_gmail_auto_sync_active,
+    set_gmail_auto_sync_preference,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["gmail"])
@@ -48,6 +57,10 @@ class CredentialsInstallBody(BaseModel):
     )
 
 
+class AutoSyncToggleBody(BaseModel):
+    enabled: bool
+
+
 def _validate_client_secrets(payload: dict[str, Any]) -> dict[str, Any]:
     if "installed" not in payload and "web" not in payload:
         raise HTTPException(
@@ -63,11 +76,16 @@ def _validate_client_secrets(payload: dict[str, Any]) -> dict[str, Any]:
 @router.get("/api/gmail/status")
 def gmail_status(
     request: Request,
+    session: Session = Depends(db_session),  # noqa: B008
     settings: Settings = Depends(settings_dep),  # noqa: B008
 ) -> dict[str, Any]:
     creds_path = settings.gmail_credentials_path()
+    auto_sync_pref = get_gmail_auto_sync_preference(session, settings)
     return {
         "enabled": settings.gmail.enabled,
+        "auto_sync_enabled": is_gmail_auto_sync_active(session, settings),
+        "auto_sync_preference": auto_sync_pref,
+        "auto_sync_interval_minutes": settings.gmail.auto_sync_interval_minutes,
         "connected": is_connected(settings),
         "credentials_file": str(creds_path),
         "credentials_file_present": creds_path.exists(),
@@ -77,6 +95,22 @@ def gmail_status(
         "sync_after_date": settings.gmail.sync_after_date,
         "initial_lookback_days": settings.gmail.initial_lookback_days,
         "max_messages_per_sync": settings.gmail.max_messages_per_sync,
+    }
+
+
+@router.patch("/api/gmail/auto-sync")
+def update_gmail_auto_sync(
+    body: AutoSyncToggleBody,
+    session: Session = Depends(db_session),  # noqa: B008
+    settings: Settings = Depends(settings_dep),  # noqa: B008
+) -> dict[str, Any]:
+    pref = set_gmail_auto_sync_preference(session, body.enabled)
+    session.commit()
+    return {
+        "auto_sync_enabled": is_gmail_auto_sync_active(session, settings),
+        "auto_sync_preference": pref,
+        "auto_sync_interval_minutes": settings.gmail.auto_sync_interval_minutes,
+        "scheduler_enabled": settings.scheduler.enabled,
     }
 
 
@@ -281,15 +315,21 @@ def gmail_sync(
         resolved_after = after_date or settings.gmail.sync_after_date or "2026/01/01"
         ignore_watermark = True
 
-    result = run_ingestion_pipeline(
-        session,
-        settings,
-        max_messages=max_messages,
-        force_reparse=force_reparse,
-        after_date=resolved_after,
-        ignore_watermark=ignore_watermark or bool(after_date),
-    )
-    return run_ingestion_result_dict(result)
+    if not gmail_sync_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Gmail sync is already in progress")
+
+    try:
+        result = run_ingestion_pipeline(
+            session,
+            settings,
+            max_messages=max_messages,
+            force_reparse=force_reparse,
+            after_date=resolved_after,
+            ignore_watermark=ignore_watermark or bool(after_date),
+        )
+        return run_ingestion_result_dict(result)
+    finally:
+        gmail_sync_lock.release()
 
 
 @router.get("/api/gmail/messages/{message_id}")

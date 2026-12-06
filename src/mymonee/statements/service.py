@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -78,27 +78,43 @@ def find_matching_account(
     """Find matching account by card_last4, account_number_masked, or issuer name."""
     all_accounts = session.scalars(select(Account)).all()
 
-    # 1. Exact card_last4 or account_number_masked match
+    # 1. Exact card_last4 or account_number_masked match (prefer matching account_type & active status)
     if identifier_last4:
-        for acc in all_accounts:
+        for acc in sorted(
+            all_accounts,
+            key=lambda a: (
+                a.status == "closed",
+                (
+                    (statement_type == "CREDIT_CARD" and a.account_type.upper() != "CREDIT_CARD")
+                    or (statement_type == "BANK_ACCOUNT" and a.account_type.upper() != "BANK")
+                ),
+                a.name,
+            ),
+        ):
             if acc.card_last4 == identifier_last4:
                 return acc
             if acc.account_number_masked and identifier_last4 in acc.account_number_masked:
                 return acc
 
-    # 2. Issuer + Statement Type match in account name
+    # 2. Issuer + Statement Type match in account name (case-insensitive account_type)
     if issuer and issuer != "UNKNOWN":
         type_filtered = [
-            a for a in all_accounts
-            if (statement_type == "BANK_ACCOUNT" and a.account_type == "BANK")
-            or (statement_type == "CREDIT_CARD" and a.account_type == "CREDIT_CARD")
+            a
+            for a in all_accounts
+            if a.status != "closed"
+            and (
+                (statement_type == "BANK_ACCOUNT" and a.account_type.upper() == "BANK")
+                or (statement_type == "CREDIT_CARD" and a.account_type.upper() == "CREDIT_CARD")
+            )
         ]
         matching = [a for a in type_filtered if issuer.lower() in a.name.lower()]
         if matching:
             return matching[0]
 
         # Fallback to any account with matching issuer name
-        general_matching = [a for a in all_accounts if issuer.lower() in a.name.lower()]
+        general_matching = [
+            a for a in all_accounts if a.status != "closed" and issuer.lower() in a.name.lower()
+        ]
         if general_matching:
             return general_matching[0]
 
@@ -136,7 +152,7 @@ def enrich_statement_metadata(session: Session, statement: CreditCardStatement) 
 
     try:
         import re
-        from datetime import datetime, timezone
+
         import pymupdf
 
         doc = pymupdf.open(statement.unlocked_file_path)
@@ -147,8 +163,8 @@ def enrich_statement_metadata(session: Session, statement: CreditCardStatement) 
         # 1. Statement Period
         period_m = re.search(r"(\d{2}/\d{2}/\d{4})\s*-\s*(\d{2}/\d{2}/\d{4})", text)
         if period_m:
-            p_start = datetime.strptime(period_m.group(1), "%d/%m/%Y").replace(tzinfo=timezone.utc)
-            p_end = datetime.strptime(period_m.group(2), "%d/%m/%Y").replace(tzinfo=timezone.utc)
+            p_start = datetime.strptime(period_m.group(1), "%d/%m/%Y").replace(tzinfo=UTC)
+            p_end = datetime.strptime(period_m.group(2), "%d/%m/%Y").replace(tzinfo=UTC)
             statement.statement_period_start = p_start
             statement.statement_period_end = p_end
             if not statement.statement_date or statement.statement_date != p_end:
@@ -160,26 +176,36 @@ def enrich_statement_metadata(session: Session, statement: CreditCardStatement) 
             )
             if period_m2:
                 try:
-                    p_start = datetime.strptime(period_m2.group(1), "%d %b %Y").replace(
-                        tzinfo=timezone.utc
-                    )
-                    p_end = datetime.strptime(period_m2.group(2), "%d %b %Y").replace(
-                        tzinfo=timezone.utc
-                    )
+                    p_start = datetime.strptime(period_m2.group(1), "%d %b %Y").replace(tzinfo=UTC)
+                    p_end = datetime.strptime(period_m2.group(2), "%d %b %Y").replace(tzinfo=UTC)
                     statement.statement_period_start = p_start
                     statement.statement_period_end = p_end
                     if not statement.statement_date:
                         statement.statement_date = p_end
-                except Exception:
-                    pass
+                except ValueError:
+                    logger.debug("Could not parse text statement period", exc_info=True)
 
-        # 2. Card last 4 & Account Linking
+        # 2. Card last 4 & Account Linking (only set card_last4 for card statements, not bank accounts)
+        is_bank_text = bool(
+            re.search(
+                r"savings\s*(?:a/c|account)|current\s*(?:a/c|account)|money\s*quotient|"
+                r"statement\s*of\s*transactions\s*in\s*savings",
+                text,
+                re.IGNORECASE,
+            )
+        )
         card_m = re.search(
-            r"(?:Card No|Card Number|Account No|A/c No)[\s\:\.]*(\d{4,6}[\*X]+(\d{4}))",
+            r"(?:Card No|Card Number)[\s\:\.]*(\d{4,6}[\*X]+(\d{4}))",
             text,
             re.IGNORECASE,
         )
-        if card_m:
+        if not card_m and not is_bank_text:
+            card_m = re.search(
+                r"(?:Account No|A/c No)[\s\:\.]*(\d{4,6}[\*X]+(\d{4}))",
+                text,
+                re.IGNORECASE,
+            )
+        if card_m and not is_bank_text:
             l4 = card_m.group(2)
             statement.card_last4 = l4
             matching_acc = session.scalars(select(Account).where(Account.card_last4 == l4)).first()
@@ -196,9 +222,9 @@ def enrich_statement_metadata(session: Session, statement: CreditCardStatement) 
         if due_m:
             try:
                 statement.total_amount_due = float(due_m.group(1).replace(",", ""))
-            except Exception:
-                pass
-    except Exception as exc:
+            except ValueError:
+                logger.debug("Could not parse total amount due", exc_info=True)
+    except Exception as exc:  # noqa: BLE001
         logger.debug(f"Metadata enrichment skipped for statement {statement.id}: {exc}")
 
 
@@ -308,7 +334,10 @@ def process_statement_bytes(
         "PASSWORD",
         "SUCCESS",
         message=f"Generated {len(candidates)} password candidate(s)",
-        metadata={"candidate_count": len(candidates), "strategies": list({s for _, s in candidates})},
+        metadata={
+            "candidate_count": len(candidates),
+            "strategies": list({s for _, s in candidates}),
+        },
     )
 
     for pwd, strat_id in candidates:
@@ -355,7 +384,9 @@ def process_statement_bytes(
     else:
         statement.status = "PASSWORD_FAILED"
         statement.error_code = "PASSWORD_FAILED"
-        statement.error_message = f"Could not unlock statement. Strategies attempted: {', '.join(attempted_strategies)}"
+        statement.error_message = (
+            f"Could not unlock statement. Strategies attempted: {', '.join(attempted_strategies)}"
+        )
 
         _record_event(
             session,
@@ -380,7 +411,8 @@ def ingest_candidate(
     settings = get_settings()
     data_dir = settings.resolved_data_dir()
 
-    # 1. Idempotency Check A: (source_email_id, source_attachment_id)
+    # 1. Idempotency Check A: (source_email_id, source_attachment_id) or (source_email_id, original_filename)
+    # Gmail attachment IDs are ephemeral across fetches, so also check filename per email.
     if candidate.source_email_id and candidate.source_attachment_id:
         existing = session.scalars(
             select(CreditCardStatement).where(
@@ -391,59 +423,25 @@ def ingest_candidate(
         if existing:
             return existing
 
-    # 2. Get binary attachment content
-    content = attachment_bytes or candidate.attachment_data
-    if content is None and source and candidate.source_email_id and candidate.source_attachment_id:
-        try:
-            content = source.get_attachment(
-                candidate.source_email_id, candidate.source_attachment_id
+    if candidate.source_email_id and candidate.original_filename:
+        existing_by_name = session.scalars(
+            select(CreditCardStatement).where(
+                CreditCardStatement.source_email_id == candidate.source_email_id,
+                CreditCardStatement.original_filename == candidate.original_filename,
+                CreditCardStatement.status != "DOWNLOAD_FAILED",
             )
-        except Exception as exc:
-            logger.error(f"Failed to download attachment {candidate.source_attachment_id}: {exc}")
-            content = None
+        ).first()
+        if existing_by_name:
+            return existing_by_name
 
-    if not content:
-        # Create failed download record
-        stmt_id = new_id()
-        statement = CreditCardStatement(
-            id=stmt_id,
-            source_email_id=candidate.source_email_id,
-            source_attachment_id=candidate.source_attachment_id,
-            issuer=candidate.issuer,
-            card_last4=candidate.card_last4,
-            statement_period_start=candidate.statement_period_start,
-            statement_period_end=candidate.statement_period_end,
-            statement_date=candidate.statement_date,
-            original_filename=candidate.original_filename,
-            status="DOWNLOAD_FAILED",
-            error_code="DOWNLOAD_FAILED",
-            error_message="Could not download PDF attachment from Gmail",
-        )
-        session.add(statement)
-        session.commit()
-        _record_event(
-            session, stmt_id, "DOWNLOAD", "FAILED", message=statement.error_message
-        )
-        return statement
-
-    # 3. Idempotency Check B: SHA-256 hash deduplication
-    sha256_hash = compute_sha256(content)
-    existing_by_hash = session.scalars(
-        select(CreditCardStatement).where(
-            CreditCardStatement.original_sha256 == sha256_hash
-        )
-    ).first()
-    if existing_by_hash:
-        return existing_by_hash
-
-    # 4. Create new statement entity
+    # Resolve statement metadata before download so even DOWNLOAD_FAILED retains provenance
     stmt_type = getattr(candidate, "statement_type", "CREDIT_CARD") or "CREDIT_CARD"
     matched_account = find_matching_account(
         session, candidate.issuer, candidate.card_last4, stmt_type
     )
-    if matched_account and matched_account.account_type == "BANK":
+    if matched_account and matched_account.account_type.upper() == "BANK":
         stmt_type = "BANK_ACCOUNT"
-    elif matched_account and matched_account.account_type == "CREDIT_CARD":
+    elif matched_account and matched_account.account_type.upper() == "CREDIT_CARD":
         stmt_type = "CREDIT_CARD"
 
     received_dt = None
@@ -452,11 +450,91 @@ def ingest_candidate(
         if isinstance(rec_raw, str):
             try:
                 received_dt = datetime.fromisoformat(rec_raw)
-            except Exception:
+            except ValueError:
                 received_dt = None
         elif isinstance(rec_raw, datetime):
             received_dt = rec_raw
+    if received_dt and received_dt.year < 2000:
+        received_dt = None
 
+    # 2. Get binary attachment content
+    content = attachment_bytes or candidate.attachment_data
+    if content is None and source and candidate.source_email_id and candidate.source_attachment_id:
+        try:
+            content = source.get_attachment(
+                candidate.source_email_id, candidate.source_attachment_id
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Failed to download attachment {candidate.source_attachment_id}: {exc}")
+            content = None
+
+    if not content:
+        existing_failed = None
+        if candidate.source_email_id and candidate.original_filename:
+            existing_failed = session.scalars(
+                select(CreditCardStatement).where(
+                    CreditCardStatement.source_email_id == candidate.source_email_id,
+                    CreditCardStatement.original_filename == candidate.original_filename,
+                    CreditCardStatement.status == "DOWNLOAD_FAILED",
+                )
+            ).first()
+        if existing_failed:
+            existing_failed.source_attachment_id = candidate.source_attachment_id
+            existing_failed.statement_type = stmt_type
+            existing_failed.account_id = (
+                matched_account.id if matched_account else existing_failed.account_id
+            )
+            if received_dt and not existing_failed.email_received_at:
+                existing_failed.email_received_at = received_dt
+            session.commit()
+            return existing_failed
+
+        # Create failed download record
+        stmt_id = new_id()
+        statement = CreditCardStatement(
+            id=stmt_id,
+            account_id=matched_account.id if matched_account else None,
+            source_email_id=candidate.source_email_id,
+            source_attachment_id=candidate.source_attachment_id,
+            issuer=candidate.issuer,
+            statement_type=stmt_type,
+            card_last4=candidate.card_last4,
+            statement_period_start=candidate.statement_period_start,
+            statement_period_end=candidate.statement_period_end,
+            statement_date=candidate.statement_date,
+            email_received_at=received_dt,
+            original_filename=candidate.original_filename,
+            status="DOWNLOAD_FAILED",
+            error_code="DOWNLOAD_FAILED",
+            error_message="Could not download PDF attachment from Gmail",
+        )
+        session.add(statement)
+        session.flush()
+        _record_event(session, stmt_id, "DOWNLOAD", "FAILED", message=statement.error_message)
+        session.commit()
+        return statement
+
+    # 3. Idempotency Check B: SHA-256 hash deduplication
+    sha256_hash = compute_sha256(content)
+    existing_by_hash = session.scalars(
+        select(CreditCardStatement).where(CreditCardStatement.original_sha256 == sha256_hash)
+    ).first()
+    if existing_by_hash:
+        return existing_by_hash
+
+    # Remove any prior DOWNLOAD_FAILED stub for this email/filename now that download succeeded
+    if candidate.source_email_id and candidate.original_filename:
+        stale_failed = session.scalars(
+            select(CreditCardStatement).where(
+                CreditCardStatement.source_email_id == candidate.source_email_id,
+                CreditCardStatement.original_filename == candidate.original_filename,
+                CreditCardStatement.status == "DOWNLOAD_FAILED",
+            )
+        ).all()
+        for stub in stale_failed:
+            session.delete(stub)
+
+    # 4. Create new statement entity
     stmt_id = new_id()
     statement = CreditCardStatement(
         id=stmt_id,
@@ -465,7 +543,8 @@ def ingest_candidate(
         source_attachment_id=candidate.source_attachment_id,
         issuer=candidate.issuer,
         statement_type=stmt_type,
-        card_last4=candidate.card_last4 or (matched_account.card_last4 if matched_account else None),
+        card_last4=candidate.card_last4
+        or (matched_account.card_last4 if matched_account else None),
         statement_period_start=candidate.statement_period_start,
         statement_period_end=candidate.statement_period_end,
         statement_date=candidate.statement_date,
@@ -641,6 +720,18 @@ def extract_and_validate_statement(
             created_accounts.append(s_acc)
         session.flush()
 
+        # Backfill statement.account_id and statement.card_last4 (only for credit card statements)
+        for s_acc in created_accounts:
+            if s_acc.linked_account_id:
+                statement.account_id = s_acc.linked_account_id
+            if parsed_res.statement_type == "BANK_ACCOUNT":
+                statement.card_last4 = None
+            elif s_acc.account_identifier and (
+                not statement.card_last4 or len(s_acc.account_identifier) == 4
+            ):
+                statement.card_last4 = s_acc.account_identifier[:4]
+            break
+
         # 2. Persist Statement Summary
         if parsed_res.summary:
             p_sum = parsed_res.summary
@@ -689,7 +780,9 @@ def extract_and_validate_statement(
         # 4. Persist Statement Transactions
         for p_tx in parsed_res.transactions:
             acc_id = None
-            if p_tx.statement_account_index is not None and p_tx.statement_account_index < len(created_accounts):
+            if p_tx.statement_account_index is not None and p_tx.statement_account_index < len(
+                created_accounts
+            ):
                 acc_id = created_accounts[p_tx.statement_account_index].id
 
             s_tx = StatementTransaction(
@@ -717,13 +810,28 @@ def extract_and_validate_statement(
             session.add(s_tx)
         session.flush()
 
+        # Backfill statement.account_id and statement.card_last4 (only for credit card statements)
+        for s_acc in created_accounts:
+            if s_acc.linked_account_id:
+                statement.account_id = s_acc.linked_account_id
+            if parsed_res.statement_type == "BANK_ACCOUNT":
+                statement.card_last4 = None
+            elif s_acc.account_identifier and (
+                not statement.card_last4 or len(s_acc.account_identifier) == 4
+            ):
+                statement.card_last4 = s_acc.account_identifier[:4]
+            break
+
         _record_event(
             session,
             statement.id,
             "EXTRACTION",
             "SUCCESS",
             message=f"Extracted {len(parsed_res.transactions)} transactions across {len(created_accounts)} account(s)",
-            metadata={"transaction_count": len(parsed_res.transactions), "parser": parsed_res.parser_name},
+            metadata={
+                "transaction_count": len(parsed_res.transactions),
+                "parser": parsed_res.parser_name,
+            },
         )
 
         # 5. Run Statement Arithmetic Validation
@@ -757,7 +865,7 @@ def extract_and_validate_statement(
         return statement
 
     except Exception as exc:
-        logger.error(f"Failed statement extraction for {statement.id}: {exc}", exc_info=True)
+        logger.exception("Failed statement extraction for %s", statement.id)
         statement.status = "EXTRACTION_FAILED"
         statement.error_code = "EXTRACTION_FAILED"
         statement.error_message = str(exc)
@@ -805,12 +913,11 @@ def upsert_password_profile(
     return profile
 
 
-def reprocess_locked_statements_for_account(
-    session: Session, account_id: str
-) -> int:
+def reprocess_locked_statements_for_account(session: Session, account_id: str) -> int:
     """Attempt to unlock all PASSWORD_REQUIRED / PASSWORD_FAILED statements for an account with updated profile."""
-    from mymonee.config import get_settings
     from pathlib import Path
+
+    from mymonee.config import get_settings
 
     settings = get_settings()
     data_dir = settings.resolved_data_dir()
@@ -830,23 +937,41 @@ def reprocess_locked_statements_for_account(
     return unlocked_count
 
 
+def _is_gmail_rate_limit(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "ratelimitexceeded" in text or "quota exceeded" in text or " 429 " in text
+
+
 def discover_statements_from_source(
     session: Session,
     source: MessageSource,
     max_messages: int = 150,
 ) -> list[CreditCardStatement]:
     """Query message source for candidate statement emails and ingest them."""
+    # Preload already-discovered message IDs before hitting Gmail so re-scans
+    # don't burn per-minute Gmail API quota re-fetching known messages.
+    known_email_ids = set(
+        session.scalars(
+            select(CreditCardStatement.source_email_id).where(
+                CreditCardStatement.source_email_id.is_not(None),
+                CreditCardStatement.status != "DOWNLOAD_FAILED",
+            )
+        ).all()
+    )
+    # End the read transaction before making Gmail network calls.
+    session.rollback()
+
     queries = [
         '(has:attachment OR filename:pdf) (from:axis.bank.in OR from:axisbank.com OR from:axis OR subject:"Money Quotient" OR subject:"Axis Bank Statement" OR subject:"Axis Bank")',
         '(has:attachment OR filename:pdf) (subject:statement OR subject:e-statement OR subject:"credit card")',
-        '(has:attachment OR filename:pdf) (from:federalbank.co.in OR from:icicibank.com OR from:hdfcbank.net OR from:sbicard.com)',
+        "(has:attachment OR filename:pdf) (from:federalbank.co.in OR from:icicibank.com OR from:hdfcbank.net OR from:sbicard.com)",
     ]
     seen_ids: set[str] = set()
     message_ids: list[str] = []
     for q in queries:
         ids = source.list_message_ids(q, max_results=max_messages)
         for mid in ids:
-            if mid not in seen_ids:
+            if mid not in seen_ids and mid not in known_email_ids:
                 seen_ids.add(mid)
                 message_ids.append(mid)
 
@@ -858,8 +983,13 @@ def discover_statements_from_source(
             candidates = discover_statement_candidates([msg])
             for candidate in candidates:
                 stmt = ingest_candidate(session, candidate, source=source)
+                session.commit()
                 results.append(stmt)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            session.rollback()
             logger.warning(f"Error processing message {msg_id} for statements: {exc}")
+            if _is_gmail_rate_limit(exc):
+                logger.warning("Stopping statement discovery early due to Gmail rate limit")
+                break
 
     return results

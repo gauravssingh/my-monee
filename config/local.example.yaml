@@ -19,6 +19,8 @@ gmail: {}
   # Keep OAuth client JSON outside the repository. By default it is stored in data_dir.
   # credentials_file: ~/Library/Application Support/MyMonee/gmail_credentials.json
   # sync_after_date: "2026/01/01"
+  # auto_sync_enabled: true
+  # auto_sync_interval_minutes: 60
 
 scheduler: {}
   # enabled: true

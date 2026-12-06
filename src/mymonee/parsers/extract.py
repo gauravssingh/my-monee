@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from typing import Iterable
 
 from dateutil import parser as date_parser
 
@@ -31,6 +31,11 @@ CREDIT_HINTS = re.compile(
 )
 REFUND_HINTS = re.compile(r"\b(refund|reversed|reversal|chargeback)\b", re.IGNORECASE)
 EMI_HINTS = re.compile(r"\b(emi|equated monthly)\b", re.IGNORECASE)
+CASH_WITHDRAWAL_HINTS = re.compile(
+    r"\b(?:atm\s+(?:cash\s+)?withdraw(?:al|n)?|cash\s+withdraw(?:al|n)?|"
+    r"withdrawn?\s+(?:at|from|via)\s+(?:an\s+)?atm|atm\s+wdl)\b",
+    re.IGNORECASE,
+)
 CARD_SPEND_HINTS = re.compile(
     r"(?:credit|debit)\s+cards?|using your .{0,80}card|card ending|"
     r"your payment on|transaction was successful",
@@ -40,34 +45,159 @@ CARD_SPEND_HINTS = re.compile(
 REF_PATTERNS = [
     re.compile(
         r"\b((?:NEFT|IMPS|RTGS|ACH(?:-DR|-CR)?|UPI(?:LITE)?|UPI/P2A)/[A-Za-z0-9/.\-]{2,80})",
-        re.I,
+        re.IGNORECASE,
     ),
-    re.compile(r"\b(?:UPI\s*(?:Ref|Ref No|Reference)[:\s#-]*|UPI[:\s#-]+)([A-Za-z0-9]+)", re.I),
-    re.compile(r"\b(?:Txn(?:n)?(?:\s*ID|\s*Ref)?|Ref(?:erence)?(?:\s*No)?)[:\s#-]*([A-Za-z0-9-]+)", re.I),
-    re.compile(r"\b(?:RRN|Stan)[:\s#-]*([A-Za-z0-9]+)", re.I),
+    re.compile(
+        r"\b(?:UPI\s*(?:Ref|Ref No|Reference)[:\s#-]*|UPI[:\s#-]+)([A-Za-z0-9]+)", re.IGNORECASE
+    ),
+    re.compile(
+        r"\b(?:Txn(?:n)?(?:\s*ID|\s*Ref)?|Ref(?:erence)?(?:\s*No)?)[:\s#-]*([A-Za-z0-9-]+)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:RRN|Stan)[:\s#-]*([A-Za-z0-9]+)", re.IGNORECASE),
 ]
 
 MERCHANT_PATTERNS = [
     # Labeled field first (Scapia / fintech templates)
-    re.compile(r"\bMerchant\s*[:\n\r]+\s*([^\n\r&#]{2,80})", re.I),
-    re.compile(r"\bMerchant\s+([A-Z0-9][^\n\r&#]{1,80})", re.I),
-    re.compile(r"(?:paid to|towards)\s+([A-Z0-9][A-Z0-9 &.*'-]{2,60})", re.I),
-    re.compile(r"\bat\s+([A-Z][A-Z0-9 &.*'-]{2,60})", re.I),
-    re.compile(r"\b(?:Info|INFO)[:\s]+([A-Z0-9][A-Z0-9 &.*'-]{2,60})", re.I),
+    re.compile(r"\bMerchant\s*[:\n\r]+\s*([^\n\r&#]{2,80})", re.IGNORECASE),
+    re.compile(r"\bMerchant\s+([A-Z0-9][^\n\r&#]{1,80})", re.IGNORECASE),
+    re.compile(r"(?:paid to|towards)\s+([A-Z0-9][A-Z0-9 &.*'-]{2,60})", re.IGNORECASE),
+    re.compile(r"\bat\s+([A-Z][A-Z0-9 &.*'-]{2,60})", re.IGNORECASE),
+    re.compile(r"\b(?:Info|INFO)[:\s]+([A-Z0-9][A-Z0-9 &.*'-]{2,60})", re.IGNORECASE),
 ]
 
 MERCHANT_JUNK = re.compile(
     r"support on the scapia|head to support|not you\?|call\s*1800|customer\s*care|"
     r"for help|contact us|unsubscribe",
-    re.I,
+    re.IGNORECASE,
 )
 
+CARD_EXPLICIT_PATTERN = re.compile(
+    r"\b(?:card\s*(?:no\.?|number|ending)?|ending\s*(?:in|with))[\s*x#:().-]*(\d{4})\b",
+    re.IGNORECASE,
+)
 CARD_PATTERN = re.compile(
     r"\b(?:card\s*(?:no\.?|number|ending)?|ending\s*(?:in|with)?|xx|\*{2,}|x{2,})[\s*x#:().-]*(\d{4})\b",
-    re.I,
+    re.IGNORECASE,
 )
-UPI_ID_PATTERN = re.compile(r"\b([a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,})\b")
-ACCOUNT_PATTERN = re.compile(r"\b(?:a/c|account|acct)[^\d]*([Xx*\d]{4,}\d{2,4})\b", re.I)
+_ACCOUNT_PREFIX_BEFORE_MASK = re.compile(
+    r"\b(?:a/c|account|acct)(?:\s+(?:no\.?|number))?[\s.:#\-]*$",
+    re.IGNORECASE,
+)
+# Match UPI VPA handles (e.g. merchant@okaxis, user@axl), never email addresses (foo@bar.com).
+UPI_ID_PATTERN = re.compile(
+    r"\b([a-zA-Z0-9.\-_]{2,}@[a-zA-Z0-9]{2,})(?![a-zA-Z0-9.\-_]*\.[a-zA-Z]{2,})\b"
+)
+# Known NPCI / Indian PSP UPI handles; prevents stray email prefixes without TLDs from matching.
+KNOWN_UPI_HANDLES = frozenset(
+    {
+        "upi",
+        "okaxis",
+        "okicici",
+        "oksbi",
+        "okhdfcbank",
+        "ybl",
+        "ibl",
+        "axl",
+        "paytm",
+        "ptyes",
+        "ptaxis",
+        "ptsbi",
+        "pthdfc",
+        "icici",
+        "hdfcbank",
+        "hdfcbankjd",
+        "sbi",
+        "axisbank",
+        "kotak",
+        "indus",
+        "federal",
+        "bob",
+        "barodampay",
+        "jupiteraxis",
+        "apl",
+        "rapl",
+        "yapl",
+        "waicici",
+        "wahdfcbank",
+        "wasbi",
+        "waaxis",
+        "naviaxis",
+        "sliceaxis",
+        "airtel",
+        "jio",
+        "fam",
+        "superyes",
+        "yesbank",
+        "yespay",
+        "yesg",
+        "idfcbank",
+        "aubank",
+        "hsbc",
+        "citi",
+        "sc",
+        "rbl",
+        "bandhan",
+        "sib",
+        "csb",
+        "kvb",
+        "tmb",
+        "karb",
+        "cub",
+        "dcb",
+        "jkb",
+        "dlb",
+        "ucobank",
+        "pnb",
+        "cnrb",
+        "unionbank",
+        "indianbank",
+        "mahb",
+        "psb",
+        "iob",
+        "cbin",
+        "freecharge",
+        "mobikwik",
+        "ikwik",
+        "amazonpay",
+        "cred",
+        "bajaj",
+        "hdfc",
+        "axis",
+        "fbl",
+        "ping",
+        "pingpay",
+        "postbank",
+        "tapicici",
+        "niyo",
+        "fi",
+        "epay",
+        "kmbl",
+        "kbl",
+        "boi",
+        "ubi",
+        "cbi",
+        "idbi",
+        "dbs",
+        "equitas",
+        "ujjivan",
+        "payzapp",
+        "sbipay",
+        "icicipay",
+        "bhim",
+        "gpay",
+        "phonepe",
+        "shriram",
+        "groww",
+        "zerodha",
+    }
+)
+# Require the masked/numeric account identifier right after a/c|account|acct so unrelated
+# numbers later in promotional or order emails are not captured.
+ACCOUNT_PATTERN = re.compile(
+    r"\b(?:a/c|account|acct)(?:\s+(?:no\.?|number|ending(?:\s+(?:in|with))?))?[\s.:#\-]{0,8}((?:[Xx*]{1,}[Xx*\d]*\d{2,4}|\d{4,}))\b",
+    re.IGNORECASE,
+)
 
 
 def parse_amount(text: str) -> Decimal | None:
@@ -111,7 +241,7 @@ def infer_direction(text: str) -> str:
     """
     if REFUND_HINTS.search(text) and not DEBIT_HINTS.search(text):
         return "credit"
-    if CARD_SPEND_HINTS.search(text) and not re.search(r"\bcredited\b", text, re.I):
+    if CARD_SPEND_HINTS.search(text) and not re.search(r"\bcredited\b", text, re.IGNORECASE):
         return "debit"
     if CREDIT_HINTS.search(text) and not DEBIT_HINTS.search(text):
         return "credit"
@@ -126,14 +256,14 @@ def infer_transaction_type(text: str, direction: str) -> str:
     if REFUND_HINTS.search(text):
         return "refund"
     if EMI_HINTS.search(text):
-        return "emi_interest" if re.search(r"interest", text, re.I) else "emi"
-    if re.search(r"\btransfer\b", text, re.I):
+        return "emi_interest" if re.search(r"interest", text, re.IGNORECASE) else "emi"
+    if re.search(r"\btransfer\b", text, re.IGNORECASE):
         return "transfer"
-    if re.search(r"\bwithdraw", text, re.I):
+    if CASH_WITHDRAWAL_HINTS.search(text):
         return "cash_withdrawal"
-    if re.search(r"\b(fee|charge)\b", text, re.I):
+    if re.search(r"\b(fee|charge)\b", text, re.IGNORECASE):
         return "fee"
-    if re.search(r"\b(gst|tax)\b", text, re.I):
+    if re.search(r"\b(gst|tax)\b", text, re.IGNORECASE):
         return "tax"
     if direction == "credit":
         return "other"
@@ -152,7 +282,9 @@ def extract_merchant(text: str) -> str | None:
     for pattern in MERCHANT_PATTERNS:
         for match in pattern.finditer(text):
             merchant = re.sub(r"\s+", " ", match.group(1)).strip(" .-:,")
-            merchant = re.sub(r"\s+(Amount|Not you|Support|Card|Ending).*$", "", merchant, flags=re.I)
+            merchant = re.sub(
+                r"\s+(Amount|Not you|Support|Card|Ending).*$", "", merchant, flags=re.IGNORECASE
+            )
             if len(merchant) < 3:
                 continue
             if MERCHANT_JUNK.search(merchant):
@@ -165,13 +297,28 @@ def extract_merchant(text: str) -> str | None:
 
 
 def extract_card(text: str) -> str | None:
-    match = CARD_PATTERN.search(text)
-    return match.group(1) if match else None
+    """Extract a 4-digit card suffix, avoiding bank account numbers like 'A/c no. XX4821'."""
+    explicit = CARD_EXPLICIT_PATTERN.search(text)
+    if explicit:
+        return explicit.group(1)
+    if not re.search(r"\bcard\b", text, re.IGNORECASE):
+        return None
+    for match in CARD_PATTERN.finditer(text):
+        prefix = text[max(0, match.start() - 25) : match.start()]
+        if _ACCOUNT_PREFIX_BEFORE_MASK.search(prefix):
+            continue
+        return match.group(1)
+    return None
 
 
 def extract_upi_id(text: str) -> str | None:
-    match = UPI_ID_PATTERN.search(text)
-    return match.group(1) if match else None
+    """Extract a valid UPI VPA handle, ignoring email addresses and unknown domains."""
+    for match in UPI_ID_PATTERN.finditer(text):
+        candidate = match.group(1)
+        handle = candidate.rsplit("@", 1)[-1].lower()
+        if handle in KNOWN_UPI_HANDLES:
+            return candidate
+    return None
 
 
 def extract_account(text: str) -> str | None:
@@ -274,7 +421,7 @@ def html_to_text(html: str) -> str:
 
         soup = BeautifulSoup(html, "lxml")
         return soup.get_text("\n", strip=True)
-    except Exception:
+    except (ImportError, ValueError, TypeError, LookupError):
         return re.sub(r"<[^>]+>", " ", html)
 
 
