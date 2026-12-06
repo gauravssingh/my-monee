@@ -34,7 +34,9 @@ def pair_refunds(
     """
     # Fetch existing refund links to avoid duplicates
     existing_links = session.scalars(
-        select(TransactionLink).where(TransactionLink.kind.in_([LinkKind.REFUND.value, "refund_of"]))
+        select(TransactionLink).where(
+            TransactionLink.kind.in_([LinkKind.REFUND.value, "refund_of"])
+        )
     ).all()
     paired_refund_ids = {link.from_transaction_id for link in existing_links}
 
@@ -89,7 +91,10 @@ def pair_refunds(
         # Fallback: check matching reference numbers if merchant is ambiguous
         if not best_match and ref.reference_number:
             for debit in debit_candidates:
-                if debit.reference_number and debit.reference_number.strip() == ref.reference_number.strip():
+                if (
+                    debit.reference_number
+                    and debit.reference_number.strip() == ref.reference_number.strip()
+                ):
                     best_match = debit
                     break
 
@@ -104,7 +109,9 @@ def pair_refunds(
             session.add(link)
             ref.is_refund = True
             ref.excludes_from_spending = True
-            ref.transaction_type = TransactionType.REFUND.value if hasattr(TransactionType, "REFUND") else "refund"
+            ref.transaction_type = (
+                TransactionType.REFUND.value if hasattr(TransactionType, "REFUND") else "refund"
+            )
             ref.updated_at = utcnow()
             created_links.append(link)
             logger.info("Paired refund %s (₹%s) -> original tx %s", ref.id, ref_amt, best_match.id)
@@ -130,7 +137,9 @@ def pair_cross_account_transfers(
     neither double-counts as an expense.
     """
     existing_links = session.scalars(
-        select(TransactionLink).where(TransactionLink.kind.in_([LinkKind.TRANSFER.value, "transfer_to"]))
+        select(TransactionLink).where(
+            TransactionLink.kind.in_([LinkKind.TRANSFER.value, "transfer_to"])
+        )
     ).all()
     paired_tx_ids = {link.from_transaction_id for link in existing_links} | {
         link.to_transaction_id for link in existing_links
@@ -206,7 +215,9 @@ def pair_cross_account_transfers(
             deb.updated_at = utcnow()
             best_credit.updated_at = utcnow()
             created_links.append(link)
-            logger.info("Paired cross-account transfer %s -> %s (₹%s)", deb.id, best_credit.id, deb_amt)
+            logger.info(
+                "Paired cross-account transfer %s -> %s (₹%s)", deb.id, best_credit.id, deb_amt
+            )
 
     if created_links:
         session.flush()
@@ -215,11 +226,15 @@ def pair_cross_account_transfers(
 
 def run_full_reconciliation(session: Session) -> dict[str, Any]:
     """Execute all reconciliation routines across the ledger."""
-    from mymonee.services.credit_cards import reconcile_credit_card_payments
+    from mymonee.services.credit_cards import (
+        reconcile_credit_card_payments,
+        sync_credit_card_core_records,
+    )
 
     refund_links = pair_refunds(session)
     transfer_links = pair_cross_account_transfers(session)
     cc_result = reconcile_credit_card_payments(session, apply_classification=True)
+    sync_credit_card_core_records(session, recon=cc_result)
     session.commit()
     return {
         "refunds_paired": len(refund_links),

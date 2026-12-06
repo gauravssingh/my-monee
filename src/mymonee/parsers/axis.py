@@ -218,6 +218,11 @@ class AxisBankParser:
             or "statement" in subject.lower()
         ):
             return 0.0  # Handled exclusively by Statement Vault, never as raw email txs
+        # EDGE Rewards redemptions quote a masked Customer ID, not a credit card.
+        if re.search(r"edgerewards@", sender, re.IGNORECASE) or re.search(
+            r"redeemed your .{0,60}reward points", subject, re.IGNORECASE
+        ):
+            return 0.0
         if re.search(
             r"important information regarding|contactless limit|tap more abroad|"
             r"conversion initiated|update on applicable charges",

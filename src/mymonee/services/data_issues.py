@@ -15,8 +15,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mymonee.db.models import DataIssueFlag, Email, Transaction, utcnow
+from mymonee.db.models import DataIssueFlag, Email, StatementTransaction, Transaction, utcnow
 from mymonee.domain.enums import DataIssueStatus, DataIssueType, EmailParseStatus, TransactionType
+from mymonee.services.ledger import sync_transaction_postings
 
 VALID_ISSUE_TYPES = {member.value for member in DataIssueType}
 VALID_STATUSES = {member.value for member in DataIssueStatus}
@@ -204,6 +205,20 @@ def _normalize_issue_ids(issue_ids: list[str]) -> list[str]:
     return ids
 
 
+def _unlink_statement_matches(session: Session, transaction_id: str) -> None:
+    """Detach any statement match pointing at an excluded non-transaction or duplicate row."""
+    stmt_matches = session.scalars(
+        select(StatementTransaction).where(
+            StatementTransaction.matched_transaction_id == transaction_id
+        )
+    ).all()
+    for st in stmt_matches:
+        st.matched_transaction_id = None
+        st.match_status = "UNMATCHED"
+        st.match_confidence = None
+        st.match_reason = None
+
+
 def resolve_data_issues_bulk(
     session: Session,
     *,
@@ -230,12 +245,21 @@ def resolve_data_issues_bulk(
             tx = session.get(Transaction, issue.transaction_id)
             if tx is not None:
                 if issue.issue_type == DataIssueType.NOT_A_TRANSACTION.value:
+                    tx.category_id = None
+                    tx.subcategory_id = None
                     tx.transaction_type = TransactionType.NOT_A_TRANSACTION
+                    tx.is_transfer = False
+                    tx.is_refund = False
                     tx.excludes_from_spending = True
                     tx.needs_review = False
                     tx.user_verified = True
                     tx.classification_source = "user"
+                    extra = dict(tx.extra_json or {})
+                    extra["not_a_transaction"] = True
+                    tx.extra_json = extra
+                    sync_transaction_postings(session, tx)
                     tx.updated_at = utcnow()
+                    _unlink_statement_matches(session, tx.id)
                     if tx.source_email_id:
                         email = session.get(Email, tx.source_email_id)
                         if email is not None:
@@ -248,6 +272,7 @@ def resolve_data_issues_bulk(
                     tx.needs_review = False
                     tx.user_verified = True
                     tx.updated_at = utcnow()
+                    _unlink_statement_matches(session, tx.id)
 
         updated.append(issue)
 

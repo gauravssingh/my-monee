@@ -3,9 +3,12 @@
 import sys
 import time
 from pathlib import Path
+
 from playwright.sync_api import sync_playwright
 
-SCREENSHOT_DIR = Path("/Users/example/.gemini/antigravity-cli/brain/c50d7540-0f2c-465d-9ad7-dbd3a6a78129/screenshots/storage")
+SCREENSHOT_DIR = Path(
+    "/Users/example/.gemini/antigravity-cli/brain/c50d7540-0f2c-465d-9ad7-dbd3a6a78129/screenshots/storage"
+)
 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -19,6 +22,7 @@ with SessionFactory() as db:
     secret = _get_or_create_secret(db)
     token = create_session_token(secret)
     db.commit()
+
 
 def run_audit():
     with sync_playwright() as p:
@@ -57,6 +61,7 @@ def run_audit():
         print(f"  ✓ Captured Mobile Data Storage Settings: {mobile_img}")
 
         browser.close()
+
 
 if __name__ == "__main__":
     run_audit()

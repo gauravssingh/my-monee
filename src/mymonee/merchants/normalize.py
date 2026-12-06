@@ -13,6 +13,10 @@ def normalize_merchant(raw: str | None) -> str | None:
         return "SBI Car Loan"
     if "NATURALS KOMPALLY" in cleaned or "NATURALS ICE CREAM" in cleaned:
         return "Naturals Ice Cream"
+    if cleaned == "APPLE ICLOUD+":
+        return "Apple iCloud+"
+    if cleaned == "APPLE TV":
+        return "Apple TV"
     cleaned = re.sub(r"^(RAZ\*|PYU\*|PAYTM\*|GPAY\*)", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned)
     return cleaned.title() if cleaned else None

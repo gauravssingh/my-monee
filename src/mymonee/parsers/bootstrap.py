@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from mymonee.ingestion.discovery import load_discovery_rules
+from mymonee.parsers.apple import AppleReceiptParser
 from mymonee.parsers.axis import AxisBankParser
 from mymonee.parsers.generic import GenericHeuristicParser
 from mymonee.parsers.phonepe import PhonePeParser
@@ -22,6 +23,7 @@ def bootstrap_parsers(*, force: bool = False) -> None:
         return
     if force:
         registry._plugins = []
+    registry.register(AppleReceiptParser())
     registry.register(AxisBankParser())
     registry.register(ScapiaCardParser())
     registry.register(PhonePeParser())
@@ -30,5 +32,8 @@ def bootstrap_parsers(*, force: bool = False) -> None:
     for hint in rules.providers:
         registry.register(ProviderRuleParser(hint))
     _bootstrapped = True
-    logger.debug("Bootstrapped %d parser plugins: %s", len(registry._plugins), [p.name for p in registry._plugins])
-
+    logger.debug(
+        "Bootstrapped %d parser plugins: %s",
+        len(registry._plugins),
+        [p.name for p in registry._plugins],
+    )

@@ -13,12 +13,16 @@ from mymonee.db.models import (
     CreditCardStatement,
     FinancialEvent,
     Posting,
+    StatementAccount,
     StatementSummary,
     StatementTransaction,
     Transaction,
 )
 from mymonee.db.session import _migrate_columns
-from mymonee.services.credit_cards import resolve_billing_cycle_window
+from mymonee.services.credit_cards import (
+    resolve_billing_cycle_window,
+    sync_credit_card_core_records,
+)
 
 
 def test_recurring_endpoint_includes_typical_statement_release_dates(
@@ -324,6 +328,16 @@ def test_reconcile_syncs_credit_card_core_records_without_overwriting_manual(
     )
     db_session.add_all([bank, scapia])
     db_session.flush()
+    scapia_rupay = Account(
+        name="Scapia RuPay Credit Card",
+        account_type="CREDIT_CARD",
+        is_asset=False,
+        is_liability=True,
+        card_last4="5287",
+        metadata_json={"primary_card_account_id": scapia.id},
+    )
+    db_session.add(scapia_rupay)
+    db_session.flush()
 
     stmt = CreditCardStatement(
         account_id=scapia.id,
@@ -340,6 +354,15 @@ def test_reconcile_syncs_credit_card_core_records_without_overwriting_manual(
     )
     db_session.add(stmt)
     db_session.flush()
+    db_session.add(
+        StatementAccount(
+            statement_id=stmt.id,
+            linked_account_id=scapia_rupay.id,
+            account_type="CREDIT_CARD",
+            institution="SCAPIA",
+            account_identifier="5287",
+        )
+    )
     db_session.add(
         StatementTransaction(
             statement_id=stmt.id,
@@ -365,7 +388,7 @@ def test_reconcile_syncs_credit_card_core_records_without_overwriting_manual(
 
     res = client.post("/api/accounts/credit-cards/reconcile")
     assert res.status_code == 200
-    assert res.json()["core_records_updated"] == 1
+    assert res.json()["core_records_updated"] == 2
 
     acc = next(a for a in client.get("/api/accounts").json()["accounts"] if a["id"] == scapia.id)
     assert acc["billing_cycle_start_day"] == 22  # preserved manual entry
@@ -373,6 +396,66 @@ def test_reconcile_syncs_credit_card_core_records_without_overwriting_manual(
     assert acc["statement_release_day"] == 21
     assert acc["payment_due_day"] == 9
     assert acc["last_payment_date"].startswith("2026-11-26")
+
+    rupay = next(
+        a for a in client.get("/api/accounts").json()["accounts"] if a["id"] == scapia_rupay.id
+    )
+    assert rupay["billing_cycle_start_day"] == 21
+    assert rupay["billing_cycle_end_day"] == 20
+    assert rupay["statement_release_day"] == 21
+    assert rupay["payment_due_day"] == 9
+    assert rupay["last_payment_date"].startswith("2026-11-26")
+
+
+def test_statement_inferred_card_cycle_fields_refresh_and_keep_manual_overrides(
+    db_session: Session,
+) -> None:
+    card = Account(
+        name="Cycle Metadata Test Card",
+        account_type="CREDIT_CARD",
+        is_asset=False,
+        is_liability=True,
+        card_last4="7777",
+    )
+    db_session.add(card)
+    db_session.flush()
+    stmt = CreditCardStatement(
+        account_id=card.id,
+        issuer="TEST",
+        statement_type="CREDIT_CARD",
+        card_last4="7777",
+        statement_period_start=datetime(2026, 1, 12, tzinfo=UTC),
+        statement_period_end=datetime(2026, 2, 10, tzinfo=UTC),
+        statement_date=datetime(2026, 2, 10, tzinfo=UTC),
+        payment_due_date=datetime(2026, 3, 30, tzinfo=UTC),
+        original_filename="cycle-metadata-test.pdf",
+        status="VALIDATED",
+    )
+    db_session.add(stmt)
+    db_session.flush()
+
+    assert sync_credit_card_core_records(db_session) == 1
+    assert card.billing_cycle_start_day == 12
+    assert card.billing_cycle_end_day == 10
+    assert card.statement_release_day == 10
+    assert card.payment_due_day == 30
+
+    stmt.statement_period_start = datetime(2026, 1, 13, tzinfo=UTC)
+    stmt.statement_period_end = datetime(2026, 2, 11, tzinfo=UTC)
+    stmt.statement_date = datetime(2026, 2, 11, tzinfo=UTC)
+    stmt.payment_due_date = datetime(2026, 3, 31, tzinfo=UTC)
+    db_session.flush()
+    sync_credit_card_core_records(db_session)
+    assert card.billing_cycle_start_day == 13
+    assert card.billing_cycle_end_day == 11
+    assert card.statement_release_day == 11
+    assert card.payment_due_day == 31
+
+    card.billing_cycle_start_day = 22  # A user edit replaces the inferred value.
+    stmt.statement_period_start = datetime(2026, 1, 14, tzinfo=UTC)
+    db_session.flush()
+    sync_credit_card_core_records(db_session)
+    assert card.billing_cycle_start_day == 22
 
 
 def test_migrate_columns_adds_account_credit_card_cycle_fields(tmp_path: Path) -> None:
@@ -416,7 +499,7 @@ def _record_card_tx(
     tx_type: str = "purchase",
     is_refund: bool = False,
     description: str = "Card Tx",
-) -> None:
+) -> Transaction:
     ev = FinancialEvent(
         event_type="card_tx",
         event_date=tx_date,
@@ -434,20 +517,21 @@ def _record_card_tx(
             posting_type="liability",
         )
     )
-    db_session.add(
-        Transaction(
-            financial_event_id=ev.id,
-            source="test",
-            transaction_date=tx_date,
-            amount=amount,
-            direction=direction,
-            transaction_type=tx_type,
-            is_refund=is_refund,
-            description=description,
-            account=account.name,
-            card=account.card_last4,
-        )
+    tx = Transaction(
+        financial_event_id=ev.id,
+        source="test",
+        transaction_date=tx_date,
+        amount=amount,
+        direction=direction,
+        transaction_type=tx_type,
+        is_refund=is_refund,
+        description=description,
+        account=account.name,
+        card=account.card_last4,
     )
+    db_session.add(tx)
+    db_session.flush()
+    return tx
 
 
 def test_resolve_billing_cycle_window_handles_wrap_and_calendar_cycles() -> None:
@@ -587,3 +671,111 @@ def test_cycle_spend_and_cc_variable_bills_in_recurring_and_accounts(
     assert magnus_bill["paid_amount"] == 12000.0
     assert magnus_bill["cycle_spend"] == 4500.0
     assert magnus_bill["expected_day"] == 28
+
+    # Progressive endpoints: fast recurring base vs separated credit card endpoint
+    fast_res = client.get(
+        f"/api/recurring?year={now.year}&month={now.month}"
+        "&include_credit_cards=false&include_statement_releases=false"
+    )
+    assert fast_res.status_code == 200
+    assert fast_res.json()["statement_releases"] == []
+    assert all(b.get("bill_type") != "CREDIT_CARD" for b in fast_res.json()["bills"])
+
+    cc_res = client.get(f"/api/recurring/credit-cards?year={now.year}&month={now.month}")
+    assert cc_res.status_code == 200
+    cc_by_acc = {b.get("account_id"): b for b in cc_res.json()["credit_card_bills"]}
+    assert unpaid_card.id in cc_by_acc
+    assert accruing_card.id in cc_by_acc
+    assert cc_by_acc[unpaid_card.id]["expected_amount"] == scapia_bill["expected_amount"]
+    assert cc_by_acc[accruing_card.id]["cycle_spend"] == magnus_bill["cycle_spend"]
+
+
+def test_half_yearly_recurring_bill_projects_across_six_month_cycles(
+    client: TestClient, db_session: Session
+) -> None:
+    from mymonee.db.models import Bill, Merchant, RecurringTransaction, TransactionRecurringLink
+    from mymonee.services.cashflow import compute_cashflow_runway
+
+    merchant = Merchant(
+        display_name="LIC Insurance",
+        canonical_name="LIC Insurance",
+        normalized_key="lic_insurance",
+    )
+    db_session.add(merchant)
+    db_session.flush()
+
+    rt = RecurringTransaction(
+        name="LIC Policy 123456789",
+        expected_amount=Decimal("93408.00"),
+        frequency="half_yearly",
+        expected_day=5,
+        next_expected_date=None,
+        merchant_id=merchant.id,
+        status="active",
+    )
+    db_session.add(rt)
+    db_session.flush()
+
+    bill = Bill(
+        recurring_transaction_id=rt.id,
+        name="LIC Policy 123456789",
+        bill_type="INSURANCE",
+        status="active",
+    )
+    db_session.add(bill)
+
+    bank = Account(
+        name="ICICI Bank",
+        account_type="BANK",
+        is_asset=True,
+        is_liability=False,
+        opening_balance=Decimal("300000.00"),
+    )
+    db_session.add(bank)
+    db_session.flush()
+
+    dec_tx = _record_card_tx(
+        db_session,
+        account=bank,
+        tx_date=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+        amount=Decimal("93408.00"),
+        direction="debit",
+        tx_type="purchase",
+        description="LIC renewal premium",
+    )
+    db_session.add(
+        TransactionRecurringLink(
+            transaction_id=dec_tx.id,
+            recurring_transaction_id=rt.id,
+            match_type="manual",
+        )
+    )
+    db_session.commit()
+
+    # Dec 2026: paid in period, next due jumps +6 months to 05 Jun 2027
+    dec_res = client.get("/api/recurring?year=2026&month=12&include_credit_cards=false")
+    assert dec_res.status_code == 200
+    dec_lic = next(b for b in dec_res.json()["bills"] if b["name"] == "LIC Policy 123456789")
+    assert dec_lic["paid_in_period"] is True
+    assert dec_lic["paid_amount"] == 93408.0
+    assert dec_lic["due_date"].startswith("2027-06-05")
+
+    # Jun 2027: first upcoming cycle due on 05 Jun 2027
+    jun_res = client.get("/api/recurring?year=2027&month=6&include_credit_cards=false")
+    assert jun_res.status_code == 200
+    jun_lic = next(b for b in jun_res.json()["bills"] if b["name"] == "LIC Policy 123456789")
+    assert jun_lic["paid_in_period"] is False
+    assert jun_lic["due_date"].startswith("2027-06-05")
+
+    # Dec 2027: second upcoming 6-month cycle projects to 05 Dec 2027 in both recurring & cashflow
+    dec27_res = client.get("/api/recurring?year=2027&month=12&include_credit_cards=false")
+    assert dec27_res.status_code == 200
+    dec27_lic = next(b for b in dec27_res.json()["bills"] if b["name"] == "LIC Policy 123456789")
+    assert dec27_lic["paid_in_period"] is False
+    assert dec27_lic["due_date"].startswith("2027-12-05")
+
+    runway_dec27 = compute_cashflow_runway(db_session, year=2027, month=12)
+    assert any(
+        item["name"] == "LIC Policy 123456789" and item["due_date"].startswith("2027-12-05")
+        for item in runway_dec27["commitments"]["upcoming_fixed_bills"]
+    )

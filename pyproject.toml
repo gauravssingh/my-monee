@@ -48,6 +48,11 @@ packages = ["src/mymonee"]
 line-length = 100
 target-version = "py312"
 
+[tool.ruff.lint]
+# FastAPI dependency defaults are calls by design, and parsers intentionally
+# swallow malformed-input exceptions to fall through to the next heuristic.
+ignore = ["B008", "BLE001", "S110", "S112"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

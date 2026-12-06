@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   api,
@@ -52,6 +52,94 @@ function getGreetingStrings() {
   };
 }
 
+function OverviewSkeleton() {
+  return (
+    <div className="overview-page" aria-hidden="true">
+      <div className="fold-bento-grid">
+        {/* Left column dark calendar skeleton */}
+        <div className="fold-bento-left">
+          <aside className="recurring-bento-card">
+            <div className="recurring-cal-dark" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="skeleton-box" style={{ width: 130, height: 12, opacity: 0.25 }} />
+                <span className="skeleton-box" style={{ width: 24, height: 24, borderRadius: 8, opacity: 0.25 }} />
+              </div>
+              <span className="skeleton-box" style={{ width: "100%", height: 34, borderRadius: 10, opacity: 0.2 }} />
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 6, marginTop: 4 }}>
+                {Array.from({ length: 28 }).map((_, i) => (
+                  <span key={i} className="skeleton-box" style={{ height: 24, borderRadius: 7, opacity: 0.16 }} />
+                ))}
+              </div>
+            </div>
+            <div className="recurring-list-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="skeleton-box" style={{ width: "100%", height: 52, borderRadius: 12 }} />
+              <span className="skeleton-box" style={{ width: "100%", height: 52, borderRadius: 12 }} />
+            </div>
+          </aside>
+        </div>
+
+        {/* Center column skeleton */}
+        <div className="fold-bento-center">
+          <div className="fold-greeting-row">
+            <div>
+              <span className="skeleton-box" style={{ display: "block", width: 96, height: 11, marginBottom: 6 }} />
+              <span className="skeleton-box" style={{ display: "block", width: 240, height: 18 }} />
+            </div>
+          </div>
+          <div className="overview-center-kpis">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="flow-metric-card" style={{ gap: 8 }}>
+                <span className="skeleton-box" style={{ width: 88, height: 11 }} />
+                <span className="skeleton-box" style={{ width: 120, height: 24 }} />
+                <span className="skeleton-box" style={{ width: 110, height: 11 }} />
+              </div>
+            ))}
+          </div>
+          <div className="skeleton-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span className="skeleton-box" style={{ width: 110, height: 12 }} />
+              <span className="skeleton-box" style={{ width: 130, height: 24, borderRadius: 10 }} />
+            </div>
+            <span className="skeleton-box" style={{ width: 180, height: 32 }} />
+            <span className="skeleton-box" style={{ width: "100%", height: 126, borderRadius: 12 }} />
+          </div>
+          <div className="bank-accounts-bar">
+            <span className="skeleton-box" style={{ width: 160, height: 12 }} />
+            <div className="bank-liquidity-split-grid">
+              <span className="skeleton-box" style={{ height: 54, borderRadius: 12 }} />
+              <span className="skeleton-box" style={{ height: 54, borderRadius: 12 }} />
+            </div>
+          </div>
+        </div>
+
+        {/* Right column recent tx skeleton */}
+        <div className="fold-bento-right">
+          <aside className="recent-tx-panel">
+            <div className="recent-tx-header">
+              <span className="skeleton-box" style={{ width: 130, height: 12 }} />
+              <span className="skeleton-box" style={{ width: 44, height: 12 }} />
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="recent-tx-card" style={{ cursor: "default", gap: 8 }}>
+                  <div className="recent-tx-top">
+                    <span className="skeleton-box" style={{ width: "58%", height: 13 }} />
+                    <span className="skeleton-box" style={{ width: 42, height: 11 }} />
+                  </div>
+                  <div className="recent-tx-bottom">
+                    <span className="skeleton-box" style={{ width: 68, height: 14 }} />
+                    <span className="skeleton-box" style={{ width: 54, height: 18, borderRadius: 9999 }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function OverviewPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -79,7 +167,11 @@ export default function OverviewPage() {
   const [txAccountFilter, setTxAccountFilter] = useState<string>("");
 
   const [loading, setLoading] = useState(true);
+  const [runwayLoading, setRunwayLoading] = useState(true);
+  const [accountsLoading, setAccountsLoading] = useState(true);
+  const [recurringLoading, setRecurringLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
   const [showAllLiving, setShowAllLiving] = useState(false);
   const [hoveredDay, setHoveredDay] = useState<{ day: number; dateStr: string; spent: number; count: number } | null>(null);
 
@@ -126,44 +218,83 @@ export default function OverviewPage() {
   }, [txTypeFilter, txAccountFilter]);
 
   const loadDashboardData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
+    setRunwayLoading(true);
+    setAccountsLoading(true);
+    setRecurringLoading(true);
     setShowAllLiving(false);
-    try {
-      const [overviewRes, runwayRes, trendsRes, accountsRes, recurringRes, catsRes] = await Promise.all([
-        api.overview(date.year, date.month),
-        api.cashflowRunway(date.year, date.month).catch(() => null),
-        api.financialTrends(6, date.year, date.month).catch(() => null),
-        api.accounts().catch(() => ({ net_worth: 0, assets: 0, liabilities: 0, accounts: [] as Account[] })),
-        api.getRecurring(date.year, date.month).catch(() => ({
-          subscriptions: [],
-          bills: [],
-          statement_releases: [],
-          detected: [],
-        })),
-        api.categories().catch(() => ({ items: [] as CategoryTree[] })),
-      ]);
 
-      setOverview(overviewRes);
-      setRunway(runwayRes);
-      if (trendsRes) setFinancialTrends(trendsRes);
-      setAccounts(accountsRes.accounts || []);
-      setSelectedAccountIds((prev) => {
-        if (prev.size > 0) return prev;
-        const activeAccounts = (accountsRes.accounts || []).filter((a) => a.status !== "closed");
-        const assets = activeAccounts.filter((a) => a.is_asset);
-        const pool = assets.length > 0 ? assets : activeAccounts;
-        return new Set(pool.map((a) => a.id));
+    // Tier 1: Fast core metrics & chart data (~35ms) renders page immediately
+    const corePromise = Promise.all([
+      api.overview(date.year, date.month),
+      api.financialTrends(6, date.year, date.month).catch(() => null),
+      api.categories().catch(() => ({ items: [] as CategoryTree[] })),
+    ])
+      .then(([overviewRes, trendsRes, catsRes]) => {
+        if (loadSeqRef.current !== seq) return;
+        setOverview(overviewRes);
+        if (trendsRes) setFinancialTrends(trendsRes);
+        setCategories(catsRes.items || []);
+        setError(null);
+      })
+      .catch((err) => {
+        if (loadSeqRef.current !== seq) return;
+        setError(err instanceof Error ? err.message : "Failed to load dashboard");
+      })
+      .finally(() => {
+        if (loadSeqRef.current === seq) setLoading(false);
       });
-      setSubscriptions(recurringRes.subscriptions || []);
-      setBills(recurringRes.bills || []);
-      setStatementReleases(recurringRes.statement_releases || []);
-      setCategories(catsRes.items || []);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load dashboard");
-    } finally {
-      setLoading(false);
-    }
+
+    // Tier 2: Heavier ledger/CC/recurring rails stream in progressively without blocking first paint
+    const runwayPromise = api
+      .cashflowRunway(date.year, date.month)
+      .catch(() => null)
+      .then((runwayRes) => {
+        if (loadSeqRef.current !== seq) return;
+        setRunway(runwayRes);
+      })
+      .finally(() => {
+        if (loadSeqRef.current === seq) setRunwayLoading(false);
+      });
+
+    const accountsPromise = api
+      .accounts()
+      .catch(() => ({ net_worth: 0, assets: 0, liabilities: 0, accounts: [] as Account[] }))
+      .then((accountsRes) => {
+        if (loadSeqRef.current !== seq) return;
+        setAccounts(accountsRes.accounts || []);
+        setSelectedAccountIds((prev) => {
+          if (prev.size > 0) return prev;
+          const activeAccounts = (accountsRes.accounts || []).filter((a) => a.status !== "closed");
+          const assets = activeAccounts.filter((a) => a.is_asset);
+          const pool = assets.length > 0 ? assets : activeAccounts;
+          return new Set(pool.map((a) => a.id));
+        });
+      })
+      .finally(() => {
+        if (loadSeqRef.current === seq) setAccountsLoading(false);
+      });
+
+    const recurringPromise = api
+      .getRecurring(date.year, date.month)
+      .catch(() => ({
+        subscriptions: [],
+        bills: [],
+        statement_releases: [],
+        detected: [],
+      }))
+      .then((recurringRes) => {
+        if (loadSeqRef.current !== seq) return;
+        setSubscriptions(recurringRes.subscriptions || []);
+        setBills(recurringRes.bills || []);
+        setStatementReleases(recurringRes.statement_releases || []);
+      })
+      .finally(() => {
+        if (loadSeqRef.current === seq) setRecurringLoading(false);
+      });
+
+    await Promise.all([corePromise, runwayPromise, accountsPromise, recurringPromise]);
   }, [date.year, date.month]);
 
   useEffect(() => {
@@ -210,25 +341,6 @@ export default function OverviewPage() {
   const handleToggleCardPreSalary = useCallback((accountId: string, preSalary: boolean) => {
     setCardPreSalaryOverrides((prev) => ({ ...prev, [accountId]: preSalary }));
   }, []);
-
-  const handleUpdateCashRole = useCallback(
-    async (accountId: string, cashRole: "operating" | "savings") => {
-      try {
-        await api.updateAccountCashRole(accountId, cashRole);
-        setSimulatedTransfer(0);
-        showToast(
-          cashRole === "savings"
-            ? "Account marked as Savings Reserve (untouched)"
-            : "Account set as Operating Cash",
-          "success"
-        );
-        await loadDashboardData();
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : "Could not update account role", "error");
-      }
-    },
-    [loadDashboardData, showToast]
-  );
 
   const derivedRunway = useMemo(
     () =>
@@ -300,11 +412,7 @@ export default function OverviewPage() {
 
   if (error) return <p className="error">Could not load overview: {error}</p>;
   if (!overview && loading) {
-    return (
-      <p className="empty" style={{ padding: "48px 0", textAlign: "center" }}>
-        Loading your dashboard…
-      </p>
-    );
+    return <OverviewSkeleton />;
   }
   if (!overview) return null;
 
@@ -447,7 +555,7 @@ export default function OverviewPage() {
             year={date.year}
             month={date.month}
             onChangeMonth={(y, m) => setDate({ year: y, month: m })}
-            loading={loading}
+            loading={recurringLoading}
           />
         </div>
 
@@ -523,7 +631,17 @@ export default function OverviewPage() {
           </div>
 
           {/* 3-Up KPI Strip inside Center Column */}
-          {runway && derivedRunway ? (
+          {runwayLoading && !runway ? (
+            <div className="overview-center-kpis" aria-hidden="true">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="flow-metric-card" style={{ gap: 8 }}>
+                  <span className="skeleton-box" style={{ width: 88, height: 11 }} />
+                  <span className="skeleton-box" style={{ width: 120, height: 24 }} />
+                  <span className="skeleton-box" style={{ width: 110, height: 11 }} />
+                </div>
+              ))}
+            </div>
+          ) : runway && derivedRunway ? (
             <div className="overview-center-kpis">
               <div className="flow-metric-card runway-primary-kpi">
                 <div className="flow-metric-header">
@@ -685,7 +803,7 @@ export default function OverviewPage() {
             derivedRunway={derivedRunway}
             simulatedTransfer={simulatedTransfer}
             onSimulatedTransferChange={setSimulatedTransfer}
-            onUpdateCashRole={handleUpdateCashRole}
+            loading={accountsLoading}
           />
 
           {runway && derivedRunway && (

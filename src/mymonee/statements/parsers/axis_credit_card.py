@@ -81,6 +81,8 @@ class AxisCreditCardParser(BaseStatementParser):
                 )
             except ValueError:
                 due_date = None
+        if due_date is None:
+            due_date = self._parse_layout_due_date(doc_struct)
 
         stmt_dt_m = re.search(
             r"Statement\s*Date[\s\:\.]*(\d{2}[-/]\d{2}[-/]\d{4})", full_text, re.IGNORECASE
@@ -364,3 +366,62 @@ class AxisCreditCardParser(BaseStatementParser):
             transactions=transactions,
             confidence=1.0,
         )
+
+    @staticmethod
+    def _parse_layout_due_date(doc_struct: PDFDocumentStructure) -> datetime | None:
+        """Read Axis statements that place the due-date value below its column heading."""
+        if doc_struct.raw_doc is None:
+            return None
+
+        date_rx = re.compile(r"^\d{2}[-/]\d{2}[-/]\d{4}$")
+        for page_index in range(len(doc_struct.raw_doc)):
+            words = doc_struct.raw_doc[page_index].get_text("words")
+            for label_date in words:
+                if str(label_date[4]).lower().rstrip(":") != "date":
+                    continue
+
+                same_line = [
+                    word for word in words if abs(float(word[1]) - float(label_date[1])) <= 3
+                ]
+                due_words = [
+                    word
+                    for word in same_line
+                    if str(word[4]).lower().rstrip(":") == "due"
+                    and float(word[2]) <= float(label_date[0]) + 2
+                ]
+                payment_words = [
+                    word for word in same_line if str(word[4]).lower().rstrip(":") == "payment"
+                ]
+                if not any(
+                    float(payment[0]) < float(due[0])
+                    for payment in payment_words
+                    for due in due_words
+                ):
+                    continue
+
+                label_x = (float(label_date[0]) + float(label_date[2])) / 2
+                candidates = []
+                for word in words:
+                    value = str(word[4]).replace(" ", "")
+                    if not date_rx.fullmatch(value):
+                        continue
+                    vertical_gap = float(word[1]) - float(label_date[3])
+                    if not 0 <= vertical_gap <= 24:
+                        continue
+                    value_x = (float(word[0]) + float(word[2])) / 2
+                    horizontal_gap = abs(value_x - label_x)
+                    if horizontal_gap <= 90:
+                        candidates.append((horizontal_gap, vertical_gap, value))
+
+                if not candidates:
+                    continue
+                _, _, value = min(candidates)
+                separator = "/" if "/" in value else "-"
+                try:
+                    return datetime.strptime(value, f"%d{separator}%m{separator}%Y").replace(
+                        tzinfo=UTC
+                    )
+                except ValueError:
+                    continue
+
+        return None

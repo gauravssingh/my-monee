@@ -36,6 +36,7 @@ from mymonee.merchants.normalize import normalize_merchant
 from mymonee.parsers.base import EmailContext, ParsedTransaction
 from mymonee.parsers.bootstrap import bootstrap_parsers
 from mymonee.parsers.registry import registry
+from mymonee.services.ledger import sync_transaction_postings
 
 logger = logging.getLogger(__name__)
 
@@ -251,7 +252,7 @@ def _resolve_merchant_entity_id(session: Session, raw: str | None, norm: str | N
                     )
                     session.add(alias)
                     session.flush()
-            except Exception:  # noqa: BLE001, S110
+            except Exception:
                 pass
 
     return merchant.id
@@ -369,6 +370,24 @@ def _get_or_create_account(session: Session, parsed: ParsedTransaction) -> Accou
             if acc.upi_identifier_masked and acc.upi_identifier_masked.lower() in upi_clean:
                 return acc
 
+    # 3b. Apple UPI receipts sometimes omit the VPA handle ("UPI ₹195.00"); route to the sole
+    #     operating bank account when explicitly configured rather than Unassigned Online.
+    if (
+        parsed.payment_method == "upi"
+        and not parsed.account
+        and not parsed.card
+        and str((parsed.extra or {}).get("parser") or "") == "apple_receipt"
+    ):
+        operating_banks = [
+            acc
+            for acc in all_accounts
+            if acc.status != "closed"
+            and acc.account_type.upper() == "BANK"
+            and getattr(acc, "cash_role", None) == "operating"
+        ]
+        if len(operating_banks) == 1:
+            return operating_banks[0]
+
     # 4. Fallback matching by name — never auto-create BANK accounts from UPI IDs or payment_method,
     #    and never classify unmatched electronic/email notifications as Cash.
     desc_lower = (parsed.description or "").lower()
@@ -429,6 +448,16 @@ def _get_or_create_account(session: Session, parsed: ParsedTransaction) -> Accou
     return acc
 
 
+def _format_account_label(acc: Account) -> str:
+    if acc.card_last4:
+        return f"{acc.name} (XX{acc.card_last4})"
+    if acc.account_number_masked:
+        num = acc.account_number_masked
+        num_str = f"XX{num}" if not num.startswith("XX") else num
+        return f"{acc.name} ({num_str})"
+    return acc.name
+
+
 def _persist_parsed(
     session: Session,
     *,
@@ -467,7 +496,31 @@ def _persist_parsed(
             existing.source_thread_id = message.thread_id
             existing.raw_email_reference = message.id
             _apply_parsed_fields(existing, parsed, source=source, session=session)
+            acc = _get_or_create_account(session, parsed)
+            if acc:
+                existing.account = _format_account_label(acc)
+                if existing.financial_event_id:
+                    event = session.get(FinancialEvent, existing.financial_event_id)
+                    if event is not None:
+                        event.event_type = "purchase" if parsed.direction == "debit" else "deposit"
+                        event.event_date = parsed.transaction_date
+                        event.source = source
+                        event.description = (
+                            parsed.description or parsed.merchant_raw or event.description
+                        )
+                    acc_posting = session.scalar(
+                        select(Posting).where(
+                            Posting.event_id == existing.financial_event_id,
+                            Posting.account_id.is_not(None),
+                        )
+                    )
+                    if acc_posting is not None:
+                        acc_posting.account_id = acc.id
+                        acc_posting.posting_type = (
+                            "asset_decrease" if parsed.direction == "debit" else "asset_increase"
+                        )
             apply_parsed_enrichment(session, existing, parsed)
+            sync_transaction_postings(session, existing)
         else:
             existing.updated_at = utcnow()
         return
@@ -484,14 +537,7 @@ def _persist_parsed(
     # Ledger integration
     acc = _get_or_create_account(session, parsed)
     if acc:
-        if acc.card_last4:
-            tx.account = f"{acc.name} (XX{acc.card_last4})"
-        elif acc.account_number_masked:
-            num = acc.account_number_masked
-            num_str = f"XX{num}" if not num.startswith("XX") else num
-            tx.account = f"{acc.name} ({num_str})"
-        else:
-            tx.account = acc.name
+        tx.account = _format_account_label(acc)
 
     event = FinancialEvent(
         event_type="purchase" if parsed.direction == "debit" else "deposit",
@@ -587,7 +633,7 @@ def run_ingestion_pipeline(
     try:
         if source is None:
             source = GmailApiSource(settings)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Gmail client initialization failed: %s", exc)
         result.auth_errors = 1
         result.status = IngestionRunStatus.FAILED
@@ -615,7 +661,7 @@ def run_ingestion_pipeline(
 
     try:
         message_ids = source.list_message_ids(query, max_results=max_messages)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Failed to query Gmail messages: %s", exc)
         result.status = IngestionRunStatus.FAILED
         result.error_summary = f"list failed: {exc}"
@@ -710,7 +756,7 @@ def run_ingestion_pipeline(
                     else:
                         try:
                             parsed_list = plugin.parse(ctx)
-                        except Exception as exc:  # noqa: BLE001
+                        except Exception as exc:
                             result.parsing_errors += 1
                             _upsert_email(
                                 session,
@@ -845,11 +891,15 @@ def run_ingestion_pipeline(
 
     if result.transactions_extracted:
         try:
-            from mymonee.services.credit_cards import reconcile_credit_card_payments
+            from mymonee.services.credit_cards import (
+                reconcile_credit_card_payments,
+                sync_credit_card_core_records,
+            )
 
-            reconcile_credit_card_payments(session, apply_classification=True)
+            cc_recon = reconcile_credit_card_payments(session, apply_classification=True)
+            sync_credit_card_core_records(session, recon=cc_recon)
         except Exception:
-            logger.debug("Credit card payment reconciliation pass skipped", exc_info=True)
+            logger.debug("Credit card reconciliation and metadata sync skipped", exc_info=True)
 
     run = session.get(IngestionRun, run_id)
     assert run is not None

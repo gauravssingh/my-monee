@@ -160,7 +160,7 @@ def get_ai_suggestion(
                         prompt_version=PROMPT_VERSION,
                         operation_id=cached_op.id,
                     )
-            except Exception as err:  # noqa: BLE001
+            except Exception as err:
                 logger.debug("Cached AI result failed to re-validate: %s", err)
 
     # 2. Retrieve valid taxonomy
@@ -337,5 +337,5 @@ def track_user_classification_feedback(
         else:
             recent_op.status = "corrected"
         session.flush()
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         logger.debug("Failed to update AI operation feedback status: %s", err)

@@ -267,6 +267,8 @@ def _collect_readonly_recurring_status(
             monthly_baseline += amt
         elif freq == "quarterly":
             monthly_baseline += amt / 3.0
+        elif freq in ("half_yearly", "semi_annual", "biannual"):
+            monthly_baseline += amt / 6.0
         elif freq == "yearly":
             monthly_baseline += amt / 12.0
 
@@ -305,9 +307,19 @@ def _collect_readonly_recurring_status(
             if rt.next_expected_date is None:
                 continue
             nxt = _as_ist(rt.next_expected_date)
-            if nxt.year != year or nxt.month != month:
+            step = (
+                12
+                if freq == "yearly"
+                else (6 if freq in ("half_yearly", "semi_annual", "biannual") else 3)
+            )
+            diff_months = (year * 12 + month) - (nxt.year * 12 + nxt.month)
+            if diff_months < 0 or diff_months % step != 0:
                 continue
-            due_dt = nxt
+            if diff_months:
+                target_y, target_m = _shift_month(nxt.year, nxt.month, diff_months)
+                due_dt = _clamped_ist_date(target_y, target_m, exp_day or nxt.day)
+            else:
+                due_dt = nxt
         elif exp_day is not None:
             due_dt = _clamped_ist_date(year, month, exp_day)
         elif rt.next_expected_date is not None:
@@ -421,8 +433,15 @@ def compute_cashflow_runway(
     next_y, next_m = _shift_month(target_year, target_month, 1)
     days_next_month = calendar.monthrange(next_y, next_m)[1]
 
-    # 2. Bank accounts split cleanly into Operating vs Savings Reserve
-    ledger = calculate_ledger_balances(session)
+    # 2. Precompute CC reconciliation & cycle metrics once, then compute ledger balances
+    recon = reconcile_credit_card_payments(session, apply_classification=False)
+    as_of_utc = effective_as_of.astimezone(UTC)
+    metrics_by_card = compute_credit_card_cycle_metrics(session, as_of=as_of_utc, recon=recon)
+    ledger = calculate_ledger_balances(
+        session,
+        recon=recon,
+        cycle_metrics=metrics_by_card if is_current_month else None,
+    )
     accounts_by_id = {a.id: a for a in session.scalars(select(Account)).all()}
     proj_by_id = {p.account_id: p for p in ledger.accounts}
 
@@ -486,10 +505,7 @@ def compute_cashflow_runway(
     )
     remaining_fixed_due = sum(float(b["amount"]) for b in upcoming_fixed if not b["paid_via_cc"])
 
-    # 5. Credit Card alignment & cash-hit timing
-    recon = reconcile_credit_card_payments(session, apply_classification=False)
-    as_of_utc = effective_as_of.astimezone(UTC)
-    metrics_by_card = compute_credit_card_cycle_metrics(session, as_of=as_of_utc, recon=recon)
+    # 5. Credit Card alignment & cash-hit timing (reusing recon & metrics_by_card)
     schedules = {
         s["account_id"]: s
         for s in compute_statement_release_schedules(session, target_year, target_month)
@@ -539,6 +555,12 @@ def compute_cashflow_runway(
                     if r.payment_due_date:
                         unpaid_stmt_due_date = _as_ist(r.payment_due_date)
 
+        # Statement EMIs provide a deterministic baseline for the next cycle when
+        # no exact unpaid statement amount already covers those installments.
+        projected_emi_due = 0.0
+        if unpaid_stmt_due <= 0 and (target_year, target_month) >= (now_ist.year, now_ist.month):
+            projected_emi_due = float(info.get("projected_emi_amount", Decimal(0)))
+
         sched = schedules.get(acc_id)
         cycle_known = (
             eff_end_day is not None
@@ -578,7 +600,7 @@ def compute_cashflow_runway(
         if unpaid_stmt_due > 0:
             active_due_amt = unpaid_stmt_due
         else:
-            active_due_amt = max(current_bal, cycle_spend)
+            active_due_amt = max(current_bal, cycle_spend) + projected_emi_due
 
         # Default timing classification relative to next_salary_date
         if not cycle_known and unpaid_stmt_due <= 0:
@@ -629,6 +651,10 @@ def compute_cashflow_runway(
                 "current_balance": current_bal,
                 "cycle_spend": cycle_spend,
                 "unpaid_statement_due": unpaid_stmt_due,
+                "projected_emi_amount": projected_emi_due,
+                "projected_emi_count": info.get("projected_emi_count", 0)
+                if projected_emi_due > 0
+                else 0,
                 "expected_cash_amount": active_due_amt,
                 "current_bill_already_paid": current_bill_already_paid,
                 "next_release_date": next_release_date.date().isoformat()
@@ -657,6 +683,7 @@ def compute_cashflow_runway(
     post_salary_cc_carry = sum(
         c["expected_cash_amount"] for c in card_routes if not c["default_hits_pre_salary"]
     )
+    projected_emi_due = sum(c["projected_emi_amount"] for c in card_routes)
     remaining_pre_salary_due = remaining_fixed_due + pre_salary_cc_due
     cash_only_safe = operating_cash - remaining_pre_salary_due
 
@@ -712,6 +739,7 @@ def compute_cashflow_runway(
             "pre_salary_cc_due": pre_salary_cc_due,
             "remaining_pre_salary_due": remaining_pre_salary_due,
             "post_salary_cc_carryover": post_salary_cc_carry,
+            "projected_emi_due": projected_emi_due,
             "next_month_fixed_baseline": next_month_fixed_baseline,
             "upcoming_fixed_bills": upcoming_fixed,
         },

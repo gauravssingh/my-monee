@@ -87,8 +87,19 @@ export default function RecentTransactionsFeed({
 
       <div className="recent-tx-list">
         {loading && transactions.length === 0 ? (
-          <div style={{ padding: "24px 12px", textAlign: "center", fontSize: "0.82rem", color: "var(--ink-muted)" }}>
-            Loading recent activity…
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="recent-tx-card" style={{ cursor: "default", gap: 8 }} aria-hidden="true">
+                <div className="recent-tx-top">
+                  <span className="skeleton-box" style={{ width: "58%", height: 13 }} />
+                  <span className="skeleton-box" style={{ width: 44, height: 11 }} />
+                </div>
+                <div className="recent-tx-bottom">
+                  <span className="skeleton-box" style={{ width: 68, height: 14 }} />
+                  <span className="skeleton-box" style={{ width: 52, height: 18, borderRadius: 9999 }} />
+                </div>
+              </div>
+            ))}
           </div>
         ) : transactions.length === 0 ? (
           <div className="recent-tx-card" style={{ cursor: "default", alignItems: "center", textAlign: "center", padding: "24px 16px" }}>

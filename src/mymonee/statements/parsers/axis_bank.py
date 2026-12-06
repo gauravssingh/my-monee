@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 
 from mymonee.statements.extractor import PDFDocumentStructure, clean_amount
 from mymonee.statements.parsers.base import (
@@ -27,7 +27,11 @@ class AxisBankParser(BaseStatementParser):
         score = 0.0
         if "axis bank" in text:
             score += 0.4
-        if "money quotient" in text or "statement of axis bank account" in text or "account no" in text:
+        if (
+            "money quotient" in text
+            or "statement of axis bank account" in text
+            or "account no" in text
+        ):
             score += 0.3
         if "opening balance" in text and ("withdrawals" in text or "withdrawal" in text):
             score += 0.3
@@ -48,7 +52,9 @@ class AxisBankParser(BaseStatementParser):
             last4 = acc_num_m.group(2)
             masked_id = f"****{last4}"
         else:
-            acc_m2 = re.search(r"(?:A/c|Account)\s*(?:Number|No)?[\s\:\.]*(\d{10,16})", full_text, re.IGNORECASE)
+            acc_m2 = re.search(
+                r"(?:A/c|Account)\s*(?:Number|No)?[\s\:\.]*(\d{10,16})", full_text, re.IGNORECASE
+            )
             if acc_m2:
                 acc_identifier = acc_m2.group(1)
                 masked_id = f"****{acc_identifier[-4:]}"
@@ -65,8 +71,8 @@ class AxisBankParser(BaseStatementParser):
             try:
                 sep = "/" if "/" in period_m.group(1) else "-"
                 fmt = f"%d{sep}%m{sep}%Y"
-                period_start = datetime.strptime(period_m.group(1), fmt).replace(tzinfo=timezone.utc)
-                period_end = datetime.strptime(period_m.group(2), fmt).replace(tzinfo=timezone.utc)
+                period_start = datetime.strptime(period_m.group(1), fmt).replace(tzinfo=UTC)
+                period_end = datetime.strptime(period_m.group(2), fmt).replace(tzinfo=UTC)
             except Exception:
                 pass
 
@@ -76,28 +82,45 @@ class AxisBankParser(BaseStatementParser):
         total_withdrawals = None
         total_deposits = None
 
-        op_m = re.search(r"Opening\s*Balance[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
+        op_m = re.search(
+            r"Opening\s*Balance[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})",
+            full_text,
+            re.IGNORECASE,
+        )
         if op_m:
             opening_bal = clean_amount(op_m.group(1))
 
-        cl_m = re.search(r"Closing\s*Balance[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
+        cl_m = re.search(
+            r"Closing\s*Balance[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})",
+            full_text,
+            re.IGNORECASE,
+        )
         if cl_m:
             closing_bal = clean_amount(cl_m.group(1))
 
-        w_m = re.search(r"Total\s*Withdrawals?[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
+        w_m = re.search(
+            r"Total\s*Withdrawals?[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})",
+            full_text,
+            re.IGNORECASE,
+        )
         if w_m:
             total_withdrawals = clean_amount(w_m.group(1))
 
-        d_m = re.search(r"Total\s*Deposits?[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
+        d_m = re.search(
+            r"Total\s*Deposits?[\s\:\.]*(?:INR|Rs\.?|₹)?\s*([0-9,]+\.\d{2})",
+            full_text,
+            re.IGNORECASE,
+        )
         if d_m:
             total_deposits = clean_amount(d_m.group(1))
 
         if total_withdrawals is None and total_deposits is None:
-            tot_pair_m = re.search(r"Total\s+([0-9,]+\.\d{2})\s+([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
+            tot_pair_m = re.search(
+                r"Total\s+([0-9,]+\.\d{2})\s+([0-9,]+\.\d{2})", full_text, re.IGNORECASE
+            )
             if tot_pair_m:
                 total_withdrawals = clean_amount(tot_pair_m.group(1))
                 total_deposits = clean_amount(tot_pair_m.group(2))
-
 
         account = ParsedStatementAccount(
             account_type="BANK_ACCOUNT",
@@ -150,7 +173,7 @@ class AxisBankParser(BaseStatementParser):
                             sep = "/" if "/" in dt_str else "-"
                             try:
                                 tx_date = datetime.strptime(dt_str, f"%d{sep}%m{sep}%Y").replace(
-                                    tzinfo=timezone.utc
+                                    tzinfo=UTC
                                 )
                             except Exception:
                                 continue
@@ -164,7 +187,9 @@ class AxisBankParser(BaseStatementParser):
                             credit_amt = clean_amount(deposit_str) if deposit_str else None
                             balance = clean_amount(balance_str) if balance_str else None
 
-                            amt = (debit_amt or 0.0) if debit_amt is not None else (credit_amt or 0.0)
+                            amt = (
+                                (debit_amt or 0.0) if debit_amt is not None else (credit_amt or 0.0)
+                            )
                             if amt == 0.0 and not debit_amt and not credit_amt:
                                 continue
 
@@ -172,7 +197,11 @@ class AxisBankParser(BaseStatementParser):
                             tx_type = "PURCHASE" if debit_amt else "OTHER"
                             if credit_amt and ("salary" in desc.lower() or "/sala" in desc.lower()):
                                 tx_type = "TRANSFER"
-                            elif "scapia" in desc.lower() or "creditcard payment" in desc.lower() or "credit card payment" in desc.lower():
+                            elif (
+                                "scapia" in desc.lower()
+                                or "creditcard payment" in desc.lower()
+                                or "credit card payment" in desc.lower()
+                            ):
                                 tx_type = "PAYMENT"
 
                             transactions.append(
@@ -214,7 +243,7 @@ class AxisBankParser(BaseStatementParser):
                             sep = "/" if "/" in dt_str else "-"
                             try:
                                 tx_date = datetime.strptime(dt_str, f"%d{sep}%m{sep}%Y").replace(
-                                    tzinfo=timezone.utc
+                                    tzinfo=UTC
                                 )
                             except Exception:
                                 continue
@@ -231,26 +260,35 @@ class AxisBankParser(BaseStatementParser):
                                 if len(numbers) >= 2:
                                     tx_amt = clean_amount(numbers[-2])
                                     is_deposit = bool(
-                                        re.search(r"\b(cr|deposit|salary|interest)\b|/sala", line.lower())
+                                        re.search(
+                                            r"\b(cr|deposit|salary|interest)\b|/sala", line.lower()
+                                        )
                                         and "creditcard" not in line.lower()
                                         and "credit card" not in line.lower()
                                     )
                                     if is_deposit:
                                         credit_amt = tx_amt
                                         amount = tx_amt or 0.0
-                                        tx_type = "TRANSFER" if "salary" in line.lower() or "/sala" in line.lower() else "OTHER"
+                                        tx_type = (
+                                            "TRANSFER"
+                                            if "salary" in line.lower() or "/sala" in line.lower()
+                                            else "OTHER"
+                                        )
                                     else:
                                         debit_amt = tx_amt
                                         amount = tx_amt or 0.0
                                         tx_type = "PURCHASE"
 
-
-                                narration = line[len(dt_str):]
+                                narration = line[len(dt_str) :]
                                 for n in numbers:
                                     narration = narration.replace(n, "")
                                 narration = re.sub(r"\s+", " ", narration).strip(" -|")
 
-                                if "scapia" in narration.lower() or "creditcard payment" in narration.lower() or "credit card payment" in narration.lower():
+                                if (
+                                    "scapia" in narration.lower()
+                                    or "creditcard payment" in narration.lower()
+                                    or "credit card payment" in narration.lower()
+                                ):
                                     tx_type = "PAYMENT"
 
                                 transactions.append(
@@ -291,7 +329,9 @@ class AxisBankParser(BaseStatementParser):
         )
 
     @staticmethod
-    def _parse_layout_transactions(doc_struct: PDFDocumentStructure) -> list[ParsedStatementTransaction]:
+    def _parse_layout_transactions(
+        doc_struct: PDFDocumentStructure,
+    ) -> list[ParsedStatementTransaction]:
         """Read no-grid Axis tables by aligning date, amount, and balance columns on each page."""
         if doc_struct.raw_doc is None:
             return []
@@ -327,11 +367,7 @@ class AxisBankParser(BaseStatementParser):
                 if word["text"].lower().rstrip(":") == "date" and word["x0"] < 120
             ]
             for date_header in date_headers:
-                nearby = [
-                    word
-                    for word in word_rows
-                    if abs(word["y"] - date_header["y"]) <= 4
-                ]
+                nearby = [word for word in word_rows if abs(word["y"] - date_header["y"]) <= 4]
                 withdrawal = next(
                     (w for w in nearby if w["text"].lower().rstrip(":") == "withdrawal"),
                     None,
@@ -341,7 +377,11 @@ class AxisBankParser(BaseStatementParser):
                     None,
                 )
                 balance = next(
-                    (w for w in nearby if w["text"].lower().rstrip(":") == "balance" and w["x0"] > 400),
+                    (
+                        w
+                        for w in nearby
+                        if w["text"].lower().rstrip(":") == "balance" and w["x0"] > 400
+                    ),
                     None,
                 )
                 if (
@@ -382,7 +422,9 @@ class AxisBankParser(BaseStatementParser):
                 )
                 row_amounts: dict[str, tuple[float, float]] = {}
                 for word in word_rows:
-                    if abs(word["y"] - row_y) > 2.5 or not amount_rx.fullmatch(word["text"].replace(" ", "")):
+                    if abs(word["y"] - row_y) > 2.5 or not amount_rx.fullmatch(
+                        word["text"].replace(" ", "")
+                    ):
                         continue
                     center = (word["x0"] + word["x1"]) / 2
                     column = min(column_centers, key=lambda key: abs(column_centers[key] - center))
@@ -434,7 +476,9 @@ class AxisBankParser(BaseStatementParser):
                     ParsedStatementTransaction(
                         transaction_date=transaction_date,
                         description=narration or "Axis Bank Transaction",
-                        amount=abs(debit_amount if debit_amount is not None else credit_amount or 0.0),
+                        amount=abs(
+                            debit_amount if debit_amount is not None else credit_amount or 0.0
+                        ),
                         debit_amount=debit_amount,
                         credit_amount=credit_amount,
                         transaction_type=transaction_type,

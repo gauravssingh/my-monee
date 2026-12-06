@@ -5,7 +5,7 @@ from __future__ import annotations
 import html as html_lib
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from dateutil.relativedelta import relativedelta
@@ -21,7 +21,7 @@ def _safe_date(year: int, month: int, day: int) -> datetime | None:
     doesn't exist — that must fail this one candidate, not the whole email.
     """
     try:
-        return datetime(year, month, day, tzinfo=timezone.utc)
+        return datetime(year, month, day, tzinfo=UTC)
     except ValueError:
         return None
 
@@ -49,7 +49,12 @@ ISSUER_PATTERNS = [
     {
         "issuer": "SCAPIA",
         "senders": [r"@scapia\.cards", r"scapiacards@federalbank\.co\.in", r"scapia"],
-        "subjects": [r"scapia.*statement", r"statement.*scapia", r"scapia\s+federal", r"\bscapia\b"],
+        "subjects": [
+            r"scapia.*statement",
+            r"statement.*scapia",
+            r"scapia\s+federal",
+            r"\bscapia\b",
+        ],
     },
     {
         "issuer": "HDFC",
@@ -112,18 +117,29 @@ CARD_LAST4_PATTERNS = [
 ]
 
 MONTH_NAMES = {
-    "jan": 1, "january": 1,
-    "feb": 2, "february": 2,
-    "mar": 3, "march": 3,
-    "apr": 4, "april": 4,
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
     "may": 5,
-    "jun": 6, "june": 6,
-    "jul": 7, "july": 7,
-    "aug": 8, "august": 8,
-    "sep": 9, "september": 9,
-    "oct": 10, "october": 10,
-    "nov": 11, "november": 11,
-    "dec": 12, "december": 12,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
 }
 
 
@@ -228,7 +244,9 @@ def parse_date_str(date_str: str) -> datetime | None:
     s = date_str.strip()
     months_re = "|".join(MONTH_NAMES.keys())
     # DD Mon YYYY / DD-Mon-YYYY / DD Month YYYY
-    m = re.match(rf"(\d{{1,2}})(?:st|nd|rd|th)?[\s\-_]+({months_re})[\s\-_]+(20\d{{2}})", s, re.IGNORECASE)
+    m = re.match(
+        rf"(\d{{1,2}})(?:st|nd|rd|th)?[\s\-_]+({months_re})[\s\-_]+(20\d{{2}})", s, re.IGNORECASE
+    )
     if m:
         d, mon, y = m.groups()
         mon_num = MONTH_NAMES.get(mon.lower()[:3]) or MONTH_NAMES.get(mon.lower())
@@ -292,7 +310,7 @@ def extract_statement_dates(
         month_str, year_str = m.groups()
         month = MONTH_NAMES[month_str]
         year = int(year_str)
-        period_start = datetime(year, month, 1, tzinfo=timezone.utc)
+        period_start = datetime(year, month, 1, tzinfo=UTC)
         period_end = period_start + relativedelta(months=1, days=-1)
         statement_date = period_end
         return statement_date, period_start, period_end
@@ -458,10 +476,10 @@ def is_statement_candidate(message: GmailMessage) -> bool:
                 return True
 
     # Check body / snippet
-    if ("credit card" in subject.lower() or "card" in subject.lower() or "bank" in subject.lower()) and "statement" in subject.lower():
-        return True
-
-    return False
+    subject_lower = subject.lower()
+    return "statement" in subject_lower and any(
+        token in subject_lower for token in ("credit card", "card", "bank")
+    )
 
 
 def discover_statement_candidates(
@@ -476,8 +494,12 @@ def discover_statement_candidates(
 
         attachments = msg.attachments or []
         pdf_attachments = [
-            att for att in attachments
-            if (att.get("filename", "").lower().endswith(".pdf") or att.get("mimeType") == "application/pdf")
+            att
+            for att in attachments
+            if (
+                att.get("filename", "").lower().endswith(".pdf")
+                or att.get("mimeType") == "application/pdf"
+            )
         ]
 
         if not pdf_attachments:
@@ -486,8 +508,10 @@ def discover_statement_candidates(
 
         issuer = detect_issuer(msg.sender or "", msg.subject or "", msg.body_text or "")
         stmt_type = detect_statement_type(msg.sender or "", msg.subject or "", msg.body_text or "")
-        card_last4 = extract_card_last4(f"{msg.subject or ''} {msg.snippet or ''} {msg.body_text[:1000] if msg.body_text else ''}")
-        
+        card_last4 = extract_card_last4(
+            f"{msg.subject or ''} {msg.snippet or ''} {msg.body_text[:1000] if msg.body_text else ''}"
+        )
+
         meta = extract_statement_metadata(
             msg.subject or "", msg.snippet or "", msg.body_text or "", msg.received_at
         )
@@ -495,7 +519,7 @@ def discover_statement_candidates(
         for att in pdf_attachments:
             att_id = att.get("attachmentId") or f"inline_{att.get('filename')}"
             filename = att.get("filename") or f"{issuer.lower()}_statement.pdf"
-            
+
             # Exclude provisional interest certificates or loan statement attachments
             if any(re.search(p, filename, re.IGNORECASE) for p in EXCLUDED_STATEMENT_PATTERNS):
                 continue
@@ -522,7 +546,9 @@ def discover_statement_candidates(
                         "sender": msg.sender,
                         "subject": msg.subject,
                         "received_at": msg.received_at.isoformat() if msg.received_at else None,
-                        "payment_due_date": meta["payment_due_date"].isoformat() if meta["payment_due_date"] else None,
+                        "payment_due_date": meta["payment_due_date"].isoformat()
+                        if meta["payment_due_date"]
+                        else None,
                         "total_amount_due": meta["total_amount_due"],
                     },
                 )

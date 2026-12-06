@@ -1,8 +1,8 @@
 """Reconcile Caratlane purchases and Alex Doe transfers into Transfers -> Alex.
 
 Usage:
-    python scripts/reconcile_caratlane_alex.py --dry-run
-    python scripts/reconcile_caratlane_alex.py --apply
+    python scripts/reconcile_caratlane_reimbursement.py --dry-run
+    python scripts/reconcile_caratlane_reimbursement.py --apply
 """
 
 from __future__ import annotations

@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import argparse
+
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
+from mymonee.db.models import (
+    Category,
+    Merchant,
+    Subcategory,
+    Transaction,
+    new_id,
+)
 from mymonee.db.session import get_session_factory
-from mymonee.db.models import Transaction, Category, Subcategory, Merchant, MerchantAlias, new_id, utcnow
 from mymonee.services.transactions import classify_transaction
-
 
 # (Pattern match, Canonical Display Name, Category Slug, Subcategory Slug)
 MERCHANT_RULES = [
@@ -19,13 +24,11 @@ MERCHANT_RULES = [
     (r"tea stall|tea stall", "Tea Stall", "food", "tea-break"),
     (r"ruchivanam", "Ruchivanam Tiffins", "food", "restaurants"),
     (r"the bullet cafe", "The Bullet Cafe", "food", "tea-break"),
-
     # Group 2: Recurring Household & Supermarkets
     (r"sampoorna", "Sampoorna Supermarket", "food", "groceries"),
     (r"ratnadeep", "Ratnadeep Supermarket", "food", "groceries"),
     (r"blinkit", "Blinkit", "food", "groceries"),
     (r"ramdev stationery", "Ramdev Stationery Store", "shopping", "general"),
-
     # Group 3: Dining, Cafes & Food Courts
     (r"synergine", "Synergine Food Court", "food", "restaurants"),
     (r"aroha innovations", "Aroha Innovations", "food", "restaurants"),
@@ -33,24 +36,20 @@ MERCHANT_RULES = [
     (r"kopi desa", "Kopi Desa", "food", "restaurants"),
     (r"zomoz kompally", "Zomoz Kompally", "food", "restaurants"),
     (r"crispy days", "Crispy Days", "food", "restaurants"),
-
     # Group 4: Recurring Fuel Stations
     (r"cyberabad filling", "Cyberabad Filling Station", "fuel", "petrol"),
     (r"s s filling", "S S Filling Station", "fuel", "petrol"),
     (r"excel energy", "Excel Energy Mart", "fuel", "petrol"),
     (r"iocl govt special", "IOCL Petrol Pump (Govt Hospital)", "fuel", "petrol"),
-
     # Group 5: Home, Maintenance & Society Dues
     (r"nobroker", "NoBrokerHood Maintenance", "home", "maintenance"),
     (r"home maintenance", "Home Maintenance", "home", "repairs"),
     (r"home painting", "Home Painting/Repairs", "home", "repairs"),
     (r"apartment maintenance", "Apartment Maintenance", "home", "maintenance"),
-
     # Group 6: Personal Care, Healthcare & Family
     (r"family member", "Family Member (Dad)", "family", "dad"),
     (r"pony salon", "Pony Salons", "personal-care", "salon-haircut"),
     (r"apollo pharmacy", "Apollo Pharmacy", "healthcare", "pharmacy"),
-
     # Group 7: Entertainment & Cinema
     (r"bigtree|bookmyshow", "BookMyShow", "entertainment", "movies"),
     (r"aparna cinema|cinepolis", "Cinépolis / Aparna Cinemas", "entertainment", "movies"),
@@ -60,6 +59,7 @@ MERCHANT_RULES = [
 
 def apply_groups_1_7(*, apply: bool = False) -> None:
     import re
+
     SessionLocal = get_session_factory()
     with SessionLocal() as session:
         cats = {c.slug: c for c in session.scalars(select(Category)).all()}
@@ -79,12 +79,18 @@ def apply_groups_1_7(*, apply: bool = False) -> None:
         merchant_entities: dict[str, Merchant] = {}
 
         for pattern, clean_name, cat_slug, subcat_slug in MERCHANT_RULES:
-            regex = re.compile(pattern, re.I)
+            regex = re.compile(pattern, re.IGNORECASE)
             cat_obj = cats.get(cat_slug)
             subcat_obj = subcats_by_cat.get(cat_slug, {}).get(subcat_slug) if cat_slug else None
 
             # Get or create Merchant
-            norm_key = clean_name.lower().replace(" ", "_").replace("(", "").replace(")", "").replace("/", "_")
+            norm_key = (
+                clean_name.lower()
+                .replace(" ", "_")
+                .replace("(", "")
+                .replace(")", "")
+                .replace("/", "_")
+            )
             merchant = session.scalar(select(Merchant).where(Merchant.normalized_key == norm_key))
             if not merchant:
                 merchant = Merchant(
@@ -126,9 +132,13 @@ def apply_groups_1_7(*, apply: bool = False) -> None:
 
         if apply:
             session.commit()
-            print(f"Successfully normalized and categorized {matched_count} transactions across groups 1-7!")
+            print(
+                f"Successfully normalized and categorized {matched_count} transactions across groups 1-7!"
+            )
         else:
-            print(f"[DRY-RUN] Would normalize and categorize {matched_count} transactions across groups 1-7. Pass --apply to persist.")
+            print(
+                f"[DRY-RUN] Would normalize and categorize {matched_count} transactions across groups 1-7. Pass --apply to persist."
+            )
 
 
 if __name__ == "__main__":

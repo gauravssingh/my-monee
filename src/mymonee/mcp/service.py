@@ -462,7 +462,7 @@ class AgentService:
             try:
                 decoded = base64.b64decode(cursor).decode("utf-8")
                 offset = int(decoded.split(":")[-1])
-            except Exception:  # noqa: BLE001
+            except Exception:
                 raise AgentServiceError(
                     ErrorCode.INVALID_ARGUMENT, "Invalid pagination cursor.", cid=cid
                 )
@@ -564,11 +564,16 @@ class AgentService:
             for s, rt in subscriptions_db:
                 amt = Decimal(str(s.amount or 0.0))
                 freq = (rt.frequency or "monthly").lower()
-                annual = (
-                    Decimal(str(s.annual_cost))
-                    if s.annual_cost
-                    else (amt if freq == "yearly" else amt * 12)
+                mult = (
+                    Decimal(1)
+                    if freq == "yearly"
+                    else Decimal(2)
+                    if freq in ("half_yearly", "semi_annual", "biannual")
+                    else Decimal(4)
+                    if freq == "quarterly"
+                    else Decimal(12)
                 )
+                annual = Decimal(str(s.annual_cost)) if s.annual_cost else amt * mult
                 monthly = (
                     amt if freq == "monthly" else (annual / 12 if annual > 0 else Decimal("0.00"))
                 )
@@ -592,7 +597,16 @@ class AgentService:
             for b, rt in bills_db:
                 amt = Decimal(str(rt.expected_amount or 0.0))
                 freq = (rt.frequency or "monthly").lower()
-                annual = amt * 12 if freq == "monthly" else amt
+                mult = (
+                    Decimal(1)
+                    if freq == "yearly"
+                    else Decimal(2)
+                    if freq in ("half_yearly", "semi_annual", "biannual")
+                    else Decimal(4)
+                    if freq == "quarterly"
+                    else Decimal(12)
+                )
+                annual = amt * mult
                 monthly = amt if freq == "monthly" else annual / 12
                 total_monthly += monthly
                 total_annual += annual
@@ -833,7 +847,7 @@ class AgentService:
                 decoded = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("ascii")
                 offset = int(decoded.split(":")[-1])
                 offset = max(offset, 0)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 raise AgentServiceError(
                     ErrorCode.INVALID_ARGUMENT, "Invalid pagination cursor.", cid=cid
                 )

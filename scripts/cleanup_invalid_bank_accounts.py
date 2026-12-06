@@ -98,9 +98,13 @@ def cleanup_invalid_accounts(session: Session, *, execute: bool = False) -> dict
                 (PasswordProfile, "account_id"),
             ]
         )
-        print(f"  - {acc.name!r} (id={acc.id[:8]}, type={acc.account_type}, postings={len(postings)}, fk_refs={fk_refs})")
+        print(
+            f"  - {acc.name!r} (id={acc.id[:8]}, type={acc.account_type}, postings={len(postings)}, fk_refs={fk_refs})"
+        )
         if fk_refs > 0:
-            print(f"    Skipping deletion of {acc.name!r} because it has {fk_refs} foreign-key reference(s).")
+            print(
+                f"    Skipping deletion of {acc.name!r} because it has {fk_refs} foreign-key reference(s)."
+            )
             continue
 
         for posting in postings:
@@ -124,7 +128,11 @@ def cleanup_invalid_accounts(session: Session, *, execute: bool = False) -> dict
                 if tx is not None:
                     tx.account = target_tx_account
                     # Clear truncated email addresses falsely saved as upi_id and bogus wallet card '9630'
-                    if acc.name.startswith("UPI ") and tx.upi_id and acc.upi_identifier_masked == tx.upi_id:
+                    if (
+                        acc.name.startswith("UPI ")
+                        and tx.upi_id
+                        and acc.upi_identifier_masked == tx.upi_id
+                    ):
                         tx.upi_id = None
                     if acc.name == "****9630 Account" and tx.card == "9630":
                         tx.card = None
@@ -158,8 +166,14 @@ def cleanup_invalid_accounts(session: Session, *, execute: bool = False) -> dict
 def main() -> int:
     parser = argparse.ArgumentParser(description="Clean up invalid auto-created BANK/UPI accounts.")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--dry-run", action="store_true", help="Preview changes without modifying the database (default).")
-    group.add_argument("--execute", action="store_true", help="Apply changes to the SQLite database.")
+    group.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview changes without modifying the database (default).",
+    )
+    group.add_argument(
+        "--execute", action="store_true", help="Apply changes to the SQLite database."
+    )
     args = parser.parse_args()
 
     settings = get_settings()

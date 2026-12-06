@@ -65,7 +65,7 @@ def init_engine(settings: Settings | None = None) -> Engine:
     if _engine is not None:
         try:
             _engine.dispose()
-        except Exception:  # noqa: BLE001, S110
+        except Exception:
             pass
     settings = settings or get_settings()
     db_path = settings.database_path().resolve()

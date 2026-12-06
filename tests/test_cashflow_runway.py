@@ -473,3 +473,108 @@ def test_cashflow_runway_detects_clearing_cheque_deposit_as_debit_audit_note(
     assert len(res["audit_notes"]) == 1
     assert res["audit_notes"][0]["amount"] == 62683.0
     assert res["audit_notes"][0]["balance_impact"] == 125366.0
+
+
+def test_balance_reconciliation_bridge_retires_when_pending_statement_validates(
+    db_session: Session,
+) -> None:
+    """Pending-month balance bridge must be superseded automatically once that month's PDF anchors."""
+    from mymonee.services.ledger import calculate_ledger_balances
+
+    axis = Account(
+        name="Axis Bank",
+        account_type="bank",
+        is_asset=True,
+        is_liability=False,
+        account_number_masked="4821",
+        cash_role="operating",
+    )
+    db_session.add(axis)
+    db_session.flush()
+
+    oct_stmt = CreditCardStatement(
+        account_id=axis.id,
+        issuer="AXIS",
+        statement_type="BANK_ACCOUNT",
+        statement_date=datetime(2026, 10, 31, tzinfo=UTC),
+        statement_period_end=datetime(2026, 10, 31, tzinfo=UTC),
+        original_filename="axis_oct.pdf",
+        status="VALIDATED",
+    )
+    db_session.add(oct_stmt)
+    db_session.flush()
+    db_session.add(
+        StatementAccount(
+            statement_id=oct_stmt.id,
+            linked_account_id=axis.id,
+            account_type="BANK",
+            institution="AXIS",
+            closing_balance=421459.72,
+        )
+    )
+
+    bridge_ev = FinancialEvent(
+        event_type="balance_reconciliation",
+        event_date=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+        description="Pending Nov gap",
+        metadata_json={
+            "account_id": axis.id,
+            "anchor_date": "2026-10-31",
+            "pending_statement_period": "2026-11",
+        },
+    )
+    db_session.add(bridge_ev)
+    db_session.flush()
+    db_session.add(
+        Posting(
+            event_id=bridge_ev.id,
+            account_id=axis.id,
+            amount=3271.99,
+            direction="debit",
+            posting_type="asset_decrease",
+        )
+    )
+    db_session.add(
+        Transaction(
+            financial_event_id=bridge_ev.id,
+            source="manual",
+            transaction_date=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+            amount=3271.99,
+            direction="debit",
+            transaction_type="other",
+            excludes_from_spending=True,
+        )
+    )
+    db_session.commit()
+
+    # Before Nov PDF arrives: bridge adjusts Oct 31 anchor (421459.72 - 3271.99 = 418187.73)
+    before = calculate_ledger_balances(db_session)
+    axis_before = next(a for a in before.accounts if a.name == "Axis Bank")
+    assert float(axis_before.current_balance) == 418187.73
+
+    # When Nov 30 PDF arrives & anchors at 225502.00, bridge is superseded even though dated Dec 6
+    nov_stmt = CreditCardStatement(
+        account_id=axis.id,
+        issuer="AXIS",
+        statement_type="BANK_ACCOUNT",
+        statement_date=datetime(2026, 11, 30, tzinfo=UTC),
+        statement_period_end=datetime(2026, 11, 30, tzinfo=UTC),
+        original_filename="axis_nov.pdf",
+        status="VALIDATED",
+    )
+    db_session.add(nov_stmt)
+    db_session.flush()
+    db_session.add(
+        StatementAccount(
+            statement_id=nov_stmt.id,
+            linked_account_id=axis.id,
+            account_type="BANK",
+            institution="AXIS",
+            closing_balance=225502.00,
+        )
+    )
+    db_session.commit()
+
+    after = calculate_ledger_balances(db_session)
+    axis_after = next(a for a in after.accounts if a.name == "Axis Bank")
+    assert float(axis_after.current_balance) == 225502.00

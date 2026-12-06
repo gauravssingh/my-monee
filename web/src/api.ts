@@ -257,6 +257,7 @@ export type Subscription = {
   account_id?: string | null;
   card_last4?: string | null;
   cycle_spend?: number | null;
+  running_balance?: number | null;
   cycle_tx_count?: number | null;
   cycle_start?: string | null;
   cycle_end?: string | null;
@@ -283,6 +284,9 @@ export type Bill = {
   account_id?: string | null;
   card_last4?: string | null;
   cycle_spend?: number | null;
+  projected_emi_amount?: number | null;
+  projected_emi_count?: number | null;
+  running_balance?: number | null;
   cycle_tx_count?: number | null;
   cycle_start?: string | null;
   cycle_end?: string | null;
@@ -330,6 +334,8 @@ export type CashflowCardRoute = {
   current_balance: number;
   cycle_spend: number;
   unpaid_statement_due: number;
+  projected_emi_amount: number;
+  projected_emi_count: number;
   expected_cash_amount: number;
   current_bill_already_paid: boolean;
   next_release_date?: string | null;
@@ -376,6 +382,7 @@ export type CashflowRunway = {
     pre_salary_cc_due: number;
     remaining_pre_salary_due: number;
     post_salary_cc_carryover: number;
+    projected_emi_due: number;
     next_month_fixed_baseline: number;
     upcoming_fixed_bills: CashflowUpcomingFixedBill[];
   };
@@ -1168,10 +1175,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ merchant_ids, canonical_name }),
     }),
-  getRecurring: (year?: number, month?: number) => {
+  getRecurring: (
+    year?: number,
+    month?: number,
+    options?: { includeCreditCards?: boolean; includeStatementReleases?: boolean }
+  ) => {
     const qs = new URLSearchParams();
     if (year != null) qs.set("year", String(year));
     if (month != null) qs.set("month", String(month));
+    if (options?.includeCreditCards === false) qs.set("include_credit_cards", "false");
+    if (options?.includeStatementReleases === false) qs.set("include_statement_releases", "false");
     const suffix = qs.toString() ? `?${qs}` : "";
     return request<{
       subscriptions: Subscription[];
@@ -1179,6 +1192,13 @@ export const api = {
       statement_releases?: StatementReleaseSchedule[];
       detected: any[];
     }>(`/api/recurring${suffix}`);
+  },
+  getRecurringCreditCardBills: (year?: number, month?: number) => {
+    const qs = new URLSearchParams();
+    if (year != null) qs.set("year", String(year));
+    if (month != null) qs.set("month", String(month));
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return request<{ credit_card_bills: Bill[] }>(`/api/recurring/credit-cards${suffix}`);
   },
   createSubscription: (data: Partial<Subscription> & { transaction_id?: string }) =>
     request<{ id: string; subscription_id: string }>("/api/recurring/subscriptions", {

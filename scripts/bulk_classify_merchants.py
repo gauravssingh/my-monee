@@ -18,12 +18,12 @@ if str(src_dir) not in sys.path:
     sys.path.insert(0, str(src_dir))
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from mymonee.config import get_settings
 from mymonee.db.models import Category, Merchant, Subcategory, Transaction
 from mymonee.db.session import init_engine
 from mymonee.services.transactions import classify_transaction
-from sqlalchemy.orm import Session
 
 
 def main() -> None:
@@ -76,7 +76,9 @@ def main() -> None:
             )
 
         if args.dry_run:
-            print(f"\n[DRY RUN] Would classify {len(txs)} transactions as '{food_cat.name} -> {tea_sub.name}'.")
+            print(
+                f"\n[DRY RUN] Would classify {len(txs)} transactions as '{food_cat.name} -> {tea_sub.name}'."
+            )
             print("Run with --apply to commit.")
             return
 
@@ -97,7 +99,9 @@ def main() -> None:
                 merchant.default_subcategory_id = tea_sub.id
 
         session.commit()
-        print(f"Successfully classified {len(txs)} transactions as '{food_cat.name} -> {tea_sub.name}'.")
+        print(
+            f"Successfully classified {len(txs)} transactions as '{food_cat.name} -> {tea_sub.name}'."
+        )
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ NON_TX_NOISE_PATTERNS = re.compile(
     r"new international contactless limit|tap more abroad|coming soon|"
     r"conversion initiated|update on applicable charges|"
     r"service agreement\b|docusign|"
+    r"redeemed your .{0,60}reward points|"
     r"(?:order|package|shipment)\s+(?:was\s+)?(?:successfully\s+)?delivered|"
     r"drop-off initiated|return for order"
     r")",
@@ -52,7 +53,11 @@ class GenericHeuristicParser:
             or "statement" in subject.lower()
         ):
             return 0.0  # Handled exclusively by Statement Vault, never as raw email txs
-        if re.search(r"docusign\.net|axismaxlife\.info|instamart\.in", sender, re.IGNORECASE):
+        if re.search(
+            r"docusign\.net|axismaxlife\.info|instamart\.in|edgerewards@",
+            sender,
+            re.IGNORECASE,
+        ):
             return 0.0
         text = combined_text(email.subject, email.body_text, email.body_html)
         if NON_TX_NOISE_PATTERNS.search(subject) or NON_TX_NOISE_PATTERNS.search(text):

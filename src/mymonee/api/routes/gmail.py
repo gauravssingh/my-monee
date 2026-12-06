@@ -76,8 +76,8 @@ def _validate_client_secrets(payload: dict[str, Any]) -> dict[str, Any]:
 @router.get("/api/gmail/status")
 def gmail_status(
     request: Request,
-    session: Session = Depends(db_session),  # noqa: B008
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    session: Session = Depends(db_session),
+    settings: Settings = Depends(settings_dep),
 ) -> dict[str, Any]:
     creds_path = settings.gmail_credentials_path()
     auto_sync_pref = get_gmail_auto_sync_preference(session, settings)
@@ -101,8 +101,8 @@ def gmail_status(
 @router.patch("/api/gmail/auto-sync")
 def update_gmail_auto_sync(
     body: AutoSyncToggleBody,
-    session: Session = Depends(db_session),  # noqa: B008
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    session: Session = Depends(db_session),
+    settings: Settings = Depends(settings_dep),
 ) -> dict[str, Any]:
     pref = set_gmail_auto_sync_preference(session, body.enabled)
     session.commit()
@@ -117,7 +117,7 @@ def update_gmail_auto_sync(
 @router.post("/api/gmail/credentials")
 def install_credentials(
     body: CredentialsInstallBody,
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    settings: Settings = Depends(settings_dep),
 ) -> dict[str, Any]:
     payload = _validate_client_secrets(body.client_secrets)
     path = settings.gmail_credentials_path()
@@ -139,7 +139,7 @@ def install_credentials(
 @router.post("/api/gmail/credentials/from-path")
 def install_credentials_from_path(
     path: str = Query(..., description="Absolute path to downloaded client_secret JSON"),
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    settings: Settings = Depends(settings_dep),
 ) -> dict[str, Any]:
     src = Path(path).expanduser()
     if not src.exists():
@@ -154,7 +154,7 @@ def install_credentials_from_path(
 @router.post("/api/gmail/auth/start")
 def gmail_auth_start(
     request: Request,
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    settings: Settings = Depends(settings_dep),
 ) -> dict[str, str]:
     if not settings.gmail.enabled:
         raise HTTPException(status_code=400, detail="Gmail integration is disabled in config")
@@ -170,7 +170,7 @@ def oauth_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    settings: Settings = Depends(settings_dep),
 ) -> HTMLResponse:
     def page(title: str, body: str, *, ok: bool) -> HTMLResponse:
         color = "#0c6e5c" if ok else "#9b2c2c"
@@ -217,8 +217,8 @@ def oauth_callback(
 
 @router.post("/api/ingestion/demo")
 def ingestion_demo(
-    session: Session = Depends(db_session),  # noqa: B008
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    session: Session = Depends(db_session),
+    settings: Settings = Depends(settings_dep),
 ) -> dict[str, Any]:
     from datetime import datetime
 
@@ -286,15 +286,15 @@ def ingestion_demo(
 
 
 @router.post("/api/gmail/disconnect")
-def gmail_disconnect(settings: Settings = Depends(settings_dep)) -> dict[str, bool]:  # noqa: B008
+def gmail_disconnect(settings: Settings = Depends(settings_dep)) -> dict[str, bool]:
     clear_credentials()
     return {"disconnected": True, "connected": is_connected(settings)}
 
 
 @router.post("/api/gmail/sync")
 def gmail_sync(
-    session: Session = Depends(db_session),  # noqa: B008
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    session: Session = Depends(db_session),
+    settings: Settings = Depends(settings_dep),
     max_messages: int | None = Query(default=None, ge=1, le=5000),
     force_reparse: bool = False,
     after_date: str | None = Query(
@@ -335,8 +335,8 @@ def gmail_sync(
 @router.get("/api/gmail/messages/{message_id}")
 def fetch_gmail_message(
     message_id: str,
-    session: Session = Depends(db_session),  # noqa: B008
-    settings: Settings = Depends(settings_dep),  # noqa: B008
+    session: Session = Depends(db_session),
+    settings: Settings = Depends(settings_dep),
 ) -> dict[str, Any]:
     """Realtime fetch of a known ingested email body (not persisted)."""
 

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from pathlib import Path
 
@@ -13,6 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from playwright.async_api import async_playwright
+
 from mymonee.config import load_settings
 from mymonee.db.session import get_session_factory
 from mymonee.services.auth import _get_or_create_secret, create_session_token
@@ -29,7 +29,9 @@ def get_auth_token() -> str:
 
 
 async def audit_wizard():
-    outdir = Path("/Users/example/.gemini/antigravity-cli/brain/c50d7540-0f2c-465d-9ad7-dbd3a6a78129/screenshots/wizard")
+    outdir = Path(
+        "/Users/example/.gemini/antigravity-cli/brain/c50d7540-0f2c-465d-9ad7-dbd3a6a78129/screenshots/wizard"
+    )
     outdir.mkdir(parents=True, exist_ok=True)
 
     token = get_auth_token()
@@ -39,9 +41,9 @@ async def audit_wizard():
         browser = await p.chromium.launch(headless=True)
 
         for mode, is_mobile in [("desktop", False), ("mobile", True)]:
-            print(f"\n==========================================")
+            print("\n==========================================")
             print(f"Auditing Onboarding Wizard ({mode.upper()})")
-            print(f"==========================================")
+            print("==========================================")
 
             if is_mobile:
                 ctx = await browser.new_context(
@@ -59,7 +61,12 @@ async def audit_wizard():
             """)
 
             page = await ctx.new_page()
-            page.on("console", lambda msg: console_errors.append(f"[{mode}] {msg.text}") if msg.type == "error" else None)
+            page.on(
+                "console",
+                lambda msg, mode=mode: (
+                    console_errors.append(f"[{mode}] {msg.text}") if msg.type == "error" else None
+                ),
+            )
 
             # 1. Step 1: Welcome
             await page.goto("http://127.0.0.1:8477/onboarding", wait_until="networkidle")
@@ -105,11 +112,11 @@ async def audit_wizard():
 
         await browser.close()
 
-    print(f"\n==========================================")
+    print("\n==========================================")
     print(f"Console Errors Encountered: {len(console_errors)}")
     for err in console_errors:
         print(f"  ⚠ {err}")
-    print(f"==========================================")
+    print("==========================================")
 
 
 if __name__ == "__main__":

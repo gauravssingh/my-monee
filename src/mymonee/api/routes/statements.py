@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -374,7 +374,7 @@ async def upload_statement(
     parsed_date: datetime | None = None
     if statement_date:
         try:
-            parsed_date = datetime.fromisoformat(statement_date).replace(tzinfo=timezone.utc)
+            parsed_date = datetime.fromisoformat(statement_date).replace(tzinfo=UTC)
         except Exception:
             parsed_date = None
 

@@ -10,7 +10,7 @@ const STRATEGY_OPTIONS = [
   { value: "NAME4_DDMM", label: "First 4 of Name + DOB (DDMM)", example: "e.g. TEST0101 · Axis / HDFC / ICICI" },
   { value: "NAME4_CARD4", label: "First 4 of Name + Card Last 4", example: "e.g. TEST7315 · Axis alt" },
   { value: "NAME4_DDMMYYYY", label: "First 4 of Name + DOB (DDMMYYYY)", example: "e.g. TEST01011990" },
-  { value: "CARD4_DOB", label: "Card Last 4 + DOB (DDMM)", example: "e.g. 49510101" },
+  { value: "CARD4_DOB", label: "Card Last 4 + DOB (DDMM)", example: "e.g. 12341234" },
   { value: "DOB_DDMMYYYY", label: "DOB (DDMMYYYY)", example: "e.g. 01011990 · Scapia / Federal" },
   { value: "DOB_DDMM", label: "DOB (DDMM)", example: "e.g. 0101" },
   { value: "PAN_DOB", label: "PAN First 4 + DOB (DDMM)", example: "e.g. ABCD0101" },

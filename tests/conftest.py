@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from mymonee.app import create_app
-from mymonee.config import AppConfig, DatabaseConfig, LoggingConfig, Settings
+from mymonee.config import AppConfig, DatabaseConfig, GmailConfig, LoggingConfig, Settings
 from mymonee.db.session import get_session_factory, init_db
 
 
@@ -19,6 +19,15 @@ def test_settings(tmp_path: Path) -> Settings:
         database=DatabaseConfig(filename="test.db"),
         logging=LoggingConfig(file=tmp_path / "test.log"),
     )
+
+
+@pytest.fixture
+def excluded_recipient_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Configure a sample excluded alias for recipient-filtering tests."""
+    from mymonee.ingestion.gmail import client as gmail_client
+
+    settings = Settings(gmail=GmailConfig(excluded_recipients=[r"\bjanedoe86@example\.com\b"]))
+    monkeypatch.setattr(gmail_client, "get_settings", lambda: settings)
 
 
 @pytest.fixture

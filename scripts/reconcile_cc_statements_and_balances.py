@@ -135,7 +135,9 @@ def run_repair(session: Session, *, execute: bool = False) -> None:
         f"classified {len(recon.classified_transactions)} payment transaction(s)."
     )
     for s in recon.statements[:16]:
-        card_name = all_accounts[s.account_id].name if s.account_id in all_accounts else s.account_id
+        card_name = (
+            all_accounts[s.account_id].name if s.account_id in all_accounts else s.account_id
+        )
         print(
             f"  {s.statement_date.date()} | {card_name:30s} | "
             f"Due: {s.due_amount:>10,.2f} | Paid: {s.paid_amount:>10,.2f} | {s.payment_status}"

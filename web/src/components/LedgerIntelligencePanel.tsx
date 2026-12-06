@@ -73,12 +73,15 @@ export default function LedgerIntelligencePanel({
   const [activeTab, setActiveTab] = useState<"anomalies" | "duplicates">("anomalies");
 
   const panelRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLDivElement>(null);
+  const loadedOnceRef = useRef(false);
   const titleId = useId();
 
   useModalChrome(isModalOpen, () => setIsModalOpen(false), panelRef);
   const handleBackdropClick = useBackdropClose(isModalOpen, () => setIsModalOpen(false));
 
   const loadData = () => {
+    loadedOnceRef.current = true;
     setLoading(true);
     Promise.all([
       api.getDuplicateCandidates(90).catch(() => []),
@@ -95,7 +98,31 @@ export default function LedgerIntelligencePanel({
   };
 
   useEffect(() => {
-    loadData();
+    // Lazy-load below-the-fold intelligence signals when visible or after initial paint idle
+    const el = triggerRef.current;
+    const fallbackTimer: number = window.setTimeout(() => {
+      if (!loadedOnceRef.current) loadData();
+    }, 350);
+
+    let observer: IntersectionObserver | null = null;
+    if (el && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting) && !loadedOnceRef.current) {
+            window.clearTimeout(fallbackTimer);
+            observer?.disconnect();
+            loadData();
+          }
+        },
+        { rootMargin: "200px" }
+      );
+      observer.observe(el);
+    }
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      observer?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -146,6 +173,7 @@ export default function LedgerIntelligencePanel({
     <>
       {/* Architectural Divider Banner + Expandable Inline Preview Drawer */}
       <div
+        ref={triggerRef}
         style={{
           marginBottom: 22,
           background: "var(--surface)",

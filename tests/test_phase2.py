@@ -139,7 +139,7 @@ def test_merchants_exclude_transfers(tmp_path: Path) -> None:
 
 def test_get_or_create_account_matches_existing_identifiers(tmp_path: Path) -> None:
     from mymonee.db.models import Account, Institution
-    from mymonee.db.session import init_db, get_session_factory
+    from mymonee.db.session import get_session_factory, init_db
     from mymonee.ingestion.pipeline import _get_or_create_account
     from mymonee.parsers.base import ParsedTransaction
 
@@ -202,14 +202,16 @@ def test_get_or_create_account_matches_existing_identifiers(tmp_path: Path) -> N
 
 
 def test_merchant_entity_resolution_and_alias_uniqueness(tmp_path: Path) -> None:
-    from mymonee.db.models import Merchant, MerchantAlias
+    from sqlalchemy.orm import Session
+
+    from mymonee.db.models import Merchant
     from mymonee.db.session import init_engine
     from mymonee.ingestion.pipeline import _resolve_merchant_entity_id
-    from sqlalchemy.orm import Session
 
     settings = _test_settings(tmp_path)
     engine = init_engine(settings)
     from mymonee.db.models import Base
+
     Base.metadata.create_all(bind=engine)
 
     with Session(engine) as session:
@@ -231,6 +233,3 @@ def test_merchant_entity_resolution_and_alias_uniqueness(tmp_path: Path) -> None
         # Ensure no duplicate merchant entities created
         all_merchants = session.query(Merchant).all()
         assert len(all_merchants) == 1
-
-
-

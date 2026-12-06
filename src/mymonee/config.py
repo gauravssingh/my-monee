@@ -125,6 +125,9 @@ class GmailConfig(BaseModel):
     sync_after_date: str | None = "2026/01/01"  # Gmail after:YYYY/MM/DD
     initial_lookback_days: int = 90
     max_messages_per_sync: int = 2000
+    # Regex patterns for recipient addresses that always indicate a forwarded/alias
+    # copy of an alert, never the primary mailbox. Configure in config.local.yaml.
+    excluded_recipients: list[str] = Field(default_factory=list)
 
 
 class AIConfig(BaseModel):

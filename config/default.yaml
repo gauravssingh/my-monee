@@ -37,6 +37,10 @@ gmail:
   # Used only if sync_after_date is null
   initial_lookback_days: 90
   max_messages_per_sync: 2000
+  # Regexes for recipient aliases that should always be ignored (e.g. an
+  # undotted Gmail alias that receives duplicate forwards of bank alerts).
+  # Set in config.local.yaml, which is never committed.
+  excluded_recipients: []
 
 privacy:
   allow_external_ai: false

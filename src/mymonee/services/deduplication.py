@@ -207,12 +207,20 @@ def find_duplicate_candidates(
                         primary_source=primary.source,
                         duplicate_source=duplicate.source,
                         time_diff_seconds=int(time_diff),
-                        primary_category=categories_by_id.get(primary.category_id) if primary.category_id else None,
-                        primary_subcategory=subcategories_by_id.get(primary.subcategory_id) if primary.subcategory_id else None,
+                        primary_category=categories_by_id.get(primary.category_id)
+                        if primary.category_id
+                        else None,
+                        primary_subcategory=subcategories_by_id.get(primary.subcategory_id)
+                        if primary.subcategory_id
+                        else None,
                         primary_needs_review=bool(primary.needs_review),
                         primary_account=_resolve_tx_account(primary, event_accounts),
-                        duplicate_category=categories_by_id.get(duplicate.category_id) if duplicate.category_id else None,
-                        duplicate_subcategory=subcategories_by_id.get(duplicate.subcategory_id) if duplicate.subcategory_id else None,
+                        duplicate_category=categories_by_id.get(duplicate.category_id)
+                        if duplicate.category_id
+                        else None,
+                        duplicate_subcategory=subcategories_by_id.get(duplicate.subcategory_id)
+                        if duplicate.subcategory_id
+                        else None,
                         duplicate_needs_review=bool(duplicate.needs_review),
                         duplicate_account=_resolve_tx_account(duplicate, event_accounts),
                     )

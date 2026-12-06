@@ -26,6 +26,7 @@ interface CalendarItem {
   amount: number;
   frequency: string;
   dateStr: string | null;
+  nextDueStr?: string | null;
   dayOfMonth: number | null;
   itemMonth: number | null;
   itemYear: number | null;
@@ -36,8 +37,40 @@ interface CalendarItem {
   billingStatus?: string | null;
 }
 
+function doesItemMatchCalendarMonth(item: CalendarItem, year: number, month: number): boolean {
+  if (item.isCreditCard) return true;
+  if (item.itemYear === year && item.itemMonth === month) return true;
+  if (item.isPaid) return false;
+  const step = cycleStepMonths(item.frequency);
+  if (step == null) return false;
+  if (item.itemYear != null && item.itemMonth != null) {
+    const diff = year * 12 + (month - 1) - (item.itemYear * 12 + (item.itemMonth - 1));
+    return diff >= 0 && diff % step === 0;
+  }
+  return step === 1;
+}
+
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatFrequencyLabel(freq: string): string {
+  const key = (freq || "monthly").toLowerCase();
+  if (key === "half_yearly" || key === "semi_annual" || key === "biannual") return "Half-Yearly";
+  if (key === "quarterly") return "Quarterly";
+  if (key === "yearly" || key === "annual") return "Yearly";
+  if (key === "weekly") return "Weekly";
+  if (key === "monthly") return "Monthly";
+  return freq.replace(/_/g, " ");
+}
+
+function cycleStepMonths(freq: string): number | null {
+  const key = (freq || "").toLowerCase();
+  if (key === "monthly") return 1;
+  if (key === "quarterly") return 3;
+  if (key === "half_yearly" || key === "semi_annual" || key === "biannual") return 6;
+  if (key === "yearly" || key === "annual") return 12;
+  return null;
+}
 
 function parseDateParts(dateStr: string | null): { y: number; m: number; d: number; daysUntil: number } | null {
   if (!dateStr) return null;
@@ -133,6 +166,7 @@ export default function RecurringCalendarCard({
         amount: bill.paid_in_period && bill.paid_amount != null ? bill.paid_amount : bill.expected_amount || 0,
         frequency: bill.frequency || "monthly",
         dateStr: effectiveDate,
+        nextDueStr: bill.due_date,
         dayOfMonth: parsed ? parsed.d : bill.expected_day ?? null,
         itemMonth: parsed ? parsed.m : null,
         itemYear: parsed ? parsed.y : null,
@@ -172,13 +206,7 @@ export default function RecurringCalendarCard({
   const dayItemsMap = useMemo(() => {
     const map = new Map<number, CalendarItem[]>();
     for (const item of items) {
-      if (!item.dayOfMonth) continue;
-      // Match either exact year/month or monthly recurrence on that day
-      const matchesMonth =
-        item.itemYear === year && item.itemMonth === month
-          ? true
-          : item.frequency === "monthly";
-      if (!matchesMonth) continue;
+      if (!item.dayOfMonth || !doesItemMatchCalendarMonth(item, year, month)) continue;
       const arr = map.get(item.dayOfMonth) || [];
       arr.push(item);
       map.set(item.dayOfMonth, arr);
@@ -225,7 +253,10 @@ export default function RecurringCalendarCard({
   }, [year, month]);
 
   const paidItems = useMemo(() => items.filter((i) => i.isPaid), [items]);
-  const allUpcomingItems = useMemo(() => items.filter((i) => !i.isPaid), [items]);
+  const allUpcomingItems = useMemo(
+    () => items.filter((i) => !i.isPaid && doesItemMatchCalendarMonth(i, year, month)),
+    [items, year, month]
+  );
   const upcomingItems = useMemo(() => {
     if (selectedDay != null) {
       const filtered = allUpcomingItems.filter((i) => i.dayOfMonth === selectedDay);
@@ -474,6 +505,26 @@ export default function RecurringCalendarCard({
       </div>
 
       <div className="recurring-list-body">
+        {loading && subscriptions.length === 0 && bills.length === 0 ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "4px 0" }} aria-hidden="true">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="recurring-item-card" style={{ cursor: "default", gap: 8 }}>
+                <div className="recurring-item-top">
+                  <div className="recurring-item-name-wrap" style={{ flex: 1 }}>
+                    <span className="skeleton-box" style={{ width: 30, height: 30, borderRadius: 8 }} />
+                    <span className="skeleton-box" style={{ width: "62%", height: 13 }} />
+                  </div>
+                  <span className="skeleton-box" style={{ width: 32, height: 30, borderRadius: 8 }} />
+                </div>
+                <div className="recurring-item-bottom">
+                  <span className="skeleton-box" style={{ width: 68, height: 18 }} />
+                  <span className="skeleton-box" style={{ width: 58, height: 13 }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+        <>
         <button
           type="button"
           className="recurring-group-toggle"
@@ -498,6 +549,13 @@ export default function RecurringCalendarCard({
                   item.dayOfMonth != null
                     ? `${item.dayOfMonth} ${item.itemMonth ? MONTH_SHORT[item.itemMonth - 1]?.toUpperCase() : MONTH_SHORT[month - 1]?.toUpperCase()}`
                     : null;
+                const nextDueParts =
+                  !item.isCreditCard && (cycleStepMonths(item.frequency) ?? 1) > 1 && item.nextDueStr
+                    ? parseDateParts(item.nextDueStr)
+                    : null;
+                const nextDueText = nextDueParts
+                  ? `Next ${nextDueParts.d} ${MONTH_SHORT[nextDueParts.m - 1]?.toUpperCase()} ${nextDueParts.y}`
+                  : null;
                 return (
                   <Link
                     key={item.id}
@@ -513,8 +571,11 @@ export default function RecurringCalendarCard({
                     </div>
                     {paidBadge && (
                       <div className="recurring-item-bottom" style={{ marginTop: 4 }}>
-                        <span className="recurring-due-pill">Paid {paidBadge}</span>
-                        <span style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>{item.frequency}</span>
+                        <span className="recurring-due-pill">
+                          Paid {paidBadge}
+                          {nextDueText ? ` · ${nextDueText}` : ""}
+                        </span>
+                        <span style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>{formatFrequencyLabel(item.frequency)}</span>
                       </div>
                     )}
                   </Link>
@@ -592,7 +653,7 @@ export default function RecurringCalendarCard({
                     <div className="recurring-item-bottom">
                       <span className={`recurring-due-pill ${isUrgent ? "urgent" : isAccruing ? "statement" : ""}`}>{dueText}</span>
                       <span className="recurring-item-amount">
-                        {formatMoney(item.amount, currency)} · {isAccruing ? "cycle" : item.frequency}
+                        {formatMoney(item.amount, currency)} · {isAccruing ? "cycle" : formatFrequencyLabel(item.frequency)}
                       </span>
                     </div>
                   </Link>
@@ -667,6 +728,8 @@ export default function RecurringCalendarCard({
                 })}
               </div>
             )}
+          </>
+        )}
           </>
         )}
       </div>

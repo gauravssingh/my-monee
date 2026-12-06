@@ -111,6 +111,8 @@ export default function MarkRecurringModal({ open, transaction, onClose, onSucce
             <label className="label" style={{ display: "block", marginBottom: 6, fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-muted)" }}>Frequency</label>
             <select className="input" value={frequency} onChange={e => setFrequency(e.target.value)} style={{ width: "100%" }}>
               <option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="half_yearly">Half-Yearly</option>
               <option value="yearly">Yearly</option>
               <option value="weekly">Weekly</option>
             </select>

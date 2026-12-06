@@ -299,6 +299,18 @@ def test_extractors_ignore_emails_promo_numbers_and_bank_account_masks() -> None
     assert extract_card("Your Axis Bank Wallet A/c XX9630 recharge is successful") is None
     assert extract_card("INR 2058.77 spent on credit card no. XX7315") == "7315"
     assert extract_card("Transaction on card ending in 6402") == "6402"
+    assert (
+        extract_card(
+            "Redeemed EDGE Reward Points for Customer ID XXXXX1596. Your credit card terms apply."
+        )
+        is None
+    )
+    assert (
+        extract_card(
+            "Customer ID XXXXX1596. Spent INR 100 on credit card no. XX7315 at TravelEdge."
+        )
+        == "7315"
+    )
 
     # Substring 'upi' inside unrelated words like 'Jupiter' must not force payment_method='upi'
     parser = GenericHeuristicParser()
@@ -783,8 +795,7 @@ def test_flag_not_a_statement_dismisses_and_excludes_from_lists_and_ledger(
     # Opt-in include_dismissed=true still retrieves it for auditability
     dismissed_res = client.get("/api/statements?include_dismissed=true").json()
     assert any(
-        s["id"] == stmt.id and s["status"] == "NOT_A_STATEMENT"
-        for s in dismissed_res["statements"]
+        s["id"] == stmt.id and s["status"] == "NOT_A_STATEMENT" for s in dismissed_res["statements"]
     )
 
     # Source email is marked skipped so ingestion won't reprocess it

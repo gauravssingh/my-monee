@@ -1,13 +1,10 @@
-import { useCallback, useEffect, useState, useId, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, NavLink } from "react-router-dom";
 import { api, type Account, type CreditCardStatement } from "../api";
 import { useToast } from "../hooks/useToast";
 import { formatMoney } from "../format";
 import { useBackdropClose, useModalChrome } from "../hooks/useModalChrome";
-import { StatementDetailModal } from "../components/StatementDetailModal";
-import { PasswordProfileModal } from "../components/PasswordProfileModal";
-import { UploadStatementModal } from "../components/UploadStatementModal";
 import Badge from "../components/common/Badge";
 import PageHeader from "../components/common/PageHeader";
 import AccountBadge from "../components/common/AccountBadge";
@@ -15,6 +12,166 @@ import SurfaceCard from "../components/common/SurfaceCard";
 import MetricCard from "../components/common/MetricCard";
 import EmptyState from "../components/common/EmptyState";
 import { IconCheck, IconAlertTriangle, IconLock } from "../components/common/Icons";
+
+const StatementDetailModal = lazy(() =>
+  import("../components/StatementDetailModal").then((m) => ({ default: m.StatementDetailModal }))
+);
+const PasswordProfileModal = lazy(() =>
+  import("../components/PasswordProfileModal").then((m) => ({ default: m.PasswordProfileModal }))
+);
+const UploadStatementModal = lazy(() =>
+  import("../components/UploadStatementModal").then((m) => ({ default: m.UploadStatementModal }))
+);
+
+function AccountsSkeleton() {
+  return (
+    <>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+          gap: 16,
+          marginBottom: 24,
+        }}
+        aria-hidden="true"
+      >
+        {Array.from({ length: 3 }).map((_, idx) => (
+          <div key={idx} className="skeleton-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <span className="skeleton-box" style={{ width: 120, height: 11 }} />
+            <span className="skeleton-box" style={{ width: 148, height: 28, borderRadius: 8 }} />
+            <span className="skeleton-box" style={{ width: 140, height: 11 }} />
+          </div>
+        ))}
+      </div>
+
+      <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24 }} aria-hidden="true">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, gap: 8 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span className="skeleton-box" style={{ width: 190, height: 16 }} />
+            <span className="skeleton-box" style={{ width: 76, height: 11 }} />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+            <span className="skeleton-box" style={{ width: 84, height: 10 }} />
+            <span className="skeleton-box" style={{ width: 112, height: 18 }} />
+          </div>
+        </div>
+        <SurfaceCard padding="none" style={{ overflow: "hidden" }}>
+          <div className="tx-table-desktop" style={{ padding: "8px 14px", display: "flex", flexDirection: "column", gap: 12 }}>
+            {Array.from({ length: 4 }).map((_, rowIdx) => (
+              <div
+                key={rowIdx}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "2fr 1fr 1.4fr 1fr 72px",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "8px 0",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span className="skeleton-box" style={{ width: 24, height: 24, borderRadius: 8 }} />
+                  <span className="skeleton-box" style={{ width: "60%", height: 13 }} />
+                </div>
+                <span className="skeleton-box" style={{ width: 78, height: 20, borderRadius: 9999 }} />
+                <span className="skeleton-box" style={{ width: 108, height: 12 }} />
+                <span className="skeleton-box" style={{ width: 84, height: 14, justifySelf: "end" }} />
+                <span className="skeleton-box" style={{ width: 48, height: 18, justifySelf: "end" }} />
+              </div>
+            ))}
+          </div>
+          <div className="tx-cards-mobile" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <div key={idx} className="skeleton-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span className="skeleton-box" style={{ width: "52%", height: 14 }} />
+                  <span className="skeleton-box" style={{ width: 76, height: 16 }} />
+                </div>
+                <span className="skeleton-box" style={{ width: "38%", height: 11 }} />
+              </div>
+            ))}
+          </div>
+        </SurfaceCard>
+      </SurfaceCard>
+
+      <CreditCardsSectionSkeleton />
+    </>
+  );
+}
+
+function CreditCardsSectionSkeleton() {
+  return (
+    <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24 }} aria-hidden="true">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, gap: 8 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <span className="skeleton-box" style={{ width: 200, height: 16 }} />
+          <span className="skeleton-box" style={{ width: 64, height: 11 }} />
+        </div>
+        <span className="skeleton-box" style={{ width: 110, height: 20 }} />
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {Array.from({ length: 3 }).map((_, idx) => (
+          <div key={idx} className="skeleton-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1 }}>
+              <span className="skeleton-box" style={{ width: 24, height: 24, borderRadius: 8 }} />
+              <span className="skeleton-box" style={{ width: "42%", height: 14 }} />
+            </div>
+            <span className="skeleton-box" style={{ width: 92, height: 16 }} />
+          </div>
+        ))}
+      </div>
+    </SurfaceCard>
+  );
+}
+
+function ClosedAccountsSectionSkeleton() {
+  return (
+    <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24, opacity: 0.9 }} aria-hidden="true">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+        <span className="skeleton-box" style={{ width: 148, height: 16 }} />
+        <span className="skeleton-box" style={{ width: 64, height: 18, borderRadius: 9999 }} />
+      </div>
+      <div className="skeleton-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <span className="skeleton-box" style={{ width: "45%", height: 14 }} />
+        <span className="skeleton-box" style={{ width: 72, height: 14 }} />
+      </div>
+    </SurfaceCard>
+  );
+}
+
+function LazyVisibleSection({
+  children,
+  fallback,
+  rootMargin = "180px 0px",
+}: {
+  children: ReactNode;
+  fallback: ReactNode;
+  rootMargin?: string;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (visible) return;
+    const el = hostRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible, rootMargin]);
+
+  return <div ref={hostRef}>{visible ? children : fallback}</div>;
+}
 
 
 function AccountModal({
@@ -1071,7 +1228,28 @@ function CreditCardAccountItem({
               </div>
 
               {loadingStatements ? (
-                <div className="empty" style={{ padding: 20 }}>Loading statements...</div>
+                <div style={{ padding: "8px 4px", display: "flex", flexDirection: "column", gap: 10 }} aria-hidden="true">
+                  {Array.from({ length: 3 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1.4fr 1fr 1fr 90px 80px 64px",
+                        alignItems: "center",
+                        gap: 10,
+                        padding: "8px 6px",
+                        borderBottom: "1px solid var(--line)",
+                      }}
+                    >
+                      <span className="skeleton-box" style={{ width: "80%", height: 12 }} />
+                      <span className="skeleton-box" style={{ width: "75%", height: 12 }} />
+                      <span className="skeleton-box" style={{ width: "75%", height: 12 }} />
+                      <span className="skeleton-box" style={{ width: 68, height: 13, justifySelf: "end" }} />
+                      <span className="skeleton-box" style={{ width: 64, height: 18, borderRadius: 9999 }} />
+                      <span className="skeleton-box" style={{ width: 48, height: 16, justifySelf: "end" }} />
+                    </div>
+                  ))}
+                </div>
               ) : statements.length > 0 ? (
                 <>
                   {/* Desktop Statements Table with internal scrolling */}
@@ -1297,14 +1475,8 @@ export default function AccountsPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [accRes, sysRes] = await Promise.all([
-        api.accounts(),
-        api.system()
-      ]);
+      const accRes = await api.accounts();
       setAccounts(accRes.accounts);
-      if (sysRes.app?.upi_handles) {
-        setValidHandles(sysRes.app.upi_handles);
-      }
     } catch (err: any) {
       showToast(err.message, "error");
     } finally {
@@ -1313,7 +1485,17 @@ export default function AccountsPage() {
   }, [showToast]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    api
+      .system()
+      .then((sysRes) => {
+        if (sysRes.app?.upi_handles) {
+          setValidHandles(sysRes.app.upi_handles);
+        }
+      })
+      .catch(() => {
+        // UPI handle hints are non-blocking for initial accounts render.
+      });
   }, [loadData]);
 
   const handleSave = async (data: Partial<Account>) => {
@@ -1361,8 +1543,7 @@ export default function AccountsPage() {
     }
   };
 
-  if (loading && accounts.length === 0) return <div className="empty">Loading accounts...</div>;
-
+  const isInitialLoading = loading && accounts.length === 0;
   const activeAccounts = accounts.filter(a => a.status !== "closed");
   const closedAccounts = accounts.filter(a => a.status === "closed");
   const assets = activeAccounts.filter(a => a.is_asset);
@@ -1389,8 +1570,9 @@ export default function AccountsPage() {
             Manage your bank accounts, credit cards, and wallets.
             <span style={{ opacity: 0.4, margin: "0 6px" }}>·</span>
             <span style={{ color: "var(--ink-muted)" }}>
-              {assets.length} {assets.length === 1 ? "asset account" : "asset accounts"} · {liabilities.length} credit {liabilities.length === 1 ? "card" : "cards"}
-              {closedAccounts.length > 0 ? ` · ${closedAccounts.length} closed` : ""}
+              {isInitialLoading
+                ? "Loading balances & cards…"
+                : `${assets.length} ${assets.length === 1 ? "asset account" : "asset accounts"} · ${liabilities.length} credit ${liabilities.length === 1 ? "card" : "cards"}${closedAccounts.length > 0 ? ` · ${closedAccounts.length} closed` : ""}`}
             </span>
           </>
         }
@@ -1445,6 +1627,10 @@ export default function AccountsPage() {
         }
       />
 
+      {isInitialLoading ? (
+        <AccountsSkeleton />
+      ) : (
+      <>
       {/* Financial Position Metric Grid */}
       <div
         style={{
@@ -1663,7 +1849,8 @@ export default function AccountsPage() {
         </SurfaceCard>
       </SurfaceCard>
 
-      {/* Credit Cards & Liabilities Section */}
+      {/* Credit Cards & Liabilities Section (lazy-mounted when near viewport) */}
+      <LazyVisibleSection fallback={<CreditCardsSectionSkeleton />} rootMargin="200px 0px">
       <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
           <div>
@@ -1734,8 +1921,10 @@ export default function AccountsPage() {
           )}
         </div>
       </SurfaceCard>
+      </LazyVisibleSection>
 
       {closedAccounts.length > 0 && (
+        <LazyVisibleSection fallback={<ClosedAccountsSectionSkeleton />} rootMargin="160px 0px">
         <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24, opacity: 0.9 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
             <div>
@@ -1871,6 +2060,9 @@ export default function AccountsPage() {
             </div>
           </SurfaceCard>
         </SurfaceCard>
+        </LazyVisibleSection>
+      )}
+      </>
       )}
 
       <AccountModal
@@ -1937,41 +2129,49 @@ export default function AccountsPage() {
         </div>
       )}
 
-      <StatementDetailModal
-        open={statementDetailOpen}
-        statement={selectedStatement}
-        onClose={() => setStatementDetailOpen(false)}
-        onStatementUpdated={(updated) => {
-          if (updated.status === "NOT_A_STATEMENT") {
-            setSelectedStatement(null);
-            setStatementRefreshKey((k) => k + 1);
-            void loadData();
-            return;
-          }
-          setSelectedStatement(updated);
-          setStatementRefreshKey((k) => k + 1);
-        }}
-      />
+      <Suspense fallback={null}>
+        {statementDetailOpen && (
+          <StatementDetailModal
+            open={statementDetailOpen}
+            statement={selectedStatement}
+            onClose={() => setStatementDetailOpen(false)}
+            onStatementUpdated={(updated) => {
+              if (updated.status === "NOT_A_STATEMENT") {
+                setSelectedStatement(null);
+                setStatementRefreshKey((k) => k + 1);
+                void loadData();
+                return;
+              }
+              setSelectedStatement(updated);
+              setStatementRefreshKey((k) => k + 1);
+            }}
+          />
+        )}
 
-      <PasswordProfileModal
-        open={passwordProfileOpen}
-        account={passwordProfileAccount}
-        onClose={() => setPasswordProfileOpen(false)}
-        onSaved={() => {
-          showToast("Password profile updated", "success");
-        }}
-      />
+        {passwordProfileOpen && (
+          <PasswordProfileModal
+            open={passwordProfileOpen}
+            account={passwordProfileAccount}
+            onClose={() => setPasswordProfileOpen(false)}
+            onSaved={() => {
+              showToast("Password profile updated", "success");
+            }}
+          />
+        )}
 
-      <UploadStatementModal
-        open={uploadOpen}
-        accounts={accounts}
-        defaultAccountId={uploadAccount?.id}
-        onClose={() => setUploadOpen(false)}
-        onUploaded={(stmt) => {
-          setSelectedStatement(stmt);
-          setStatementDetailOpen(true);
-        }}
-      />
+        {uploadOpen && (
+          <UploadStatementModal
+            open={uploadOpen}
+            accounts={accounts}
+            defaultAccountId={uploadAccount?.id}
+            onClose={() => setUploadOpen(false)}
+            onUploaded={(stmt) => {
+              setSelectedStatement(stmt);
+              setStatementDetailOpen(true);
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

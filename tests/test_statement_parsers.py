@@ -326,6 +326,41 @@ def test_axis_credit_card_parser():
     assert val_report.status == "VALIDATED"
 
 
+def test_axis_credit_card_parser_reads_column_aligned_payment_due_date():
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((35, 50), "Axis Bank Credit Card Statement", fontsize=9)
+    page.insert_text((35, 70), "Card Number: 4375 XXXX XXXX 7315", fontsize=9)
+    page.insert_text((35, 95), "Period: 12/10/2026 - 10/11/2026", fontsize=9)
+    for x, label in (
+        (350, "Payment"),
+        (390, "Due"),
+        (420, "Date"),
+        (455, "Statement"),
+        (500, "Generation"),
+        (548, "Date"),
+    ):
+        page.insert_text((x, 218), label, fontsize=8)
+    for x, value in (
+        (260, "12/10/2026"),
+        (303, "10/11/2026"),
+        (393, "30/11/2026"),
+        (510, "10/11/2026"),
+    ):
+        page.insert_text((x, 230), value, fontsize=8)
+
+    pdf_bytes = doc.tobytes()
+    doc.close()
+    result = AxisCreditCardParser().parse(load_pdf_structure(pdf_bytes))
+
+    assert result.summary is not None
+    assert result.summary.period_start == datetime(2026, 10, 12, tzinfo=UTC)
+    assert result.summary.period_end == datetime(2026, 11, 10, tzinfo=UTC)
+    assert result.summary.due_date == datetime(2026, 11, 30, tzinfo=UTC)
+
+
 def test_axis_magnus_8104_statement_parser():
     magnus_text = """
     Axis Bank Magnus Credit Card Statement

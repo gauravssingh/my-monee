@@ -77,9 +77,19 @@ class ScapiaParser(BaseStatementParser):
         score = 0.0
         if "scapia federal" in text or "scapia cards" in text or "scapiacards" in text:
             score += 0.6
-        elif "scapia" in text and ("federal bank" in text or "rupay" in text or "visa" in text) or "scapia" in text and ("billing cycle" in text or "total due" in text):
+        elif (
+            "scapia" in text
+            and ("federal bank" in text or "rupay" in text or "visa" in text)
+            or "scapia" in text
+            and ("billing cycle" in text or "total due" in text)
+        ):
             score += 0.5
-        if "total amount due" in text or "total due" in text or "minimum amount due" in text or "minimum due" in text:
+        if (
+            "total amount due" in text
+            or "total due" in text
+            or "minimum amount due" in text
+            or "minimum due" in text
+        ):
             score += 0.2
         return min(score, 1.0) if score >= 0.5 else 0.0
 
@@ -132,7 +142,8 @@ class ScapiaParser(BaseStatementParser):
 
         # Extract credit limits (from real multi-line Scapia PDFs)
         total_limit_raw = _extract_labeled_value(
-            page1_lines, re.compile(r"^(?:Total\s+Limit|Credit\s+Limit)\s*[:\-]?\s*(.*)$", re.IGNORECASE)
+            page1_lines,
+            re.compile(r"^(?:Total\s+Limit|Credit\s+Limit)\s*[:\-]?\s*(.*)$", re.IGNORECASE),
         )
         avail_limit_raw = _extract_labeled_value(
             page1_lines, re.compile(r"^Available\s+Limit\s*[:\-]?\s*(.*)$", re.IGNORECASE)
@@ -243,17 +254,21 @@ class ScapiaParser(BaseStatementParser):
 
         # 2. Extract Dates (supports both inline and multi-line label/value layouts)
         statement_date = _parse_scapia_date(
-            _extract_labeled_value(page1_lines, re.compile(r"^Statement\s*Date\s*[:\-]?\s*(.*)$", re.IGNORECASE))
+            _extract_labeled_value(
+                page1_lines, re.compile(r"^Statement\s*Date\s*[:\-]?\s*(.*)$", re.IGNORECASE)
+            )
         )
         due_date = _parse_scapia_date(
             _extract_labeled_value(
-                page1_lines, re.compile(r"^(?:Payment\s+Due\s+Date|Due\s+Date)\s*[:\-]?\s*(.*)$", re.IGNORECASE)
+                page1_lines,
+                re.compile(r"^(?:Payment\s+Due\s+Date|Due\s+Date)\s*[:\-]?\s*(.*)$", re.IGNORECASE),
             )
         )
         period_start = None
         period_end = None
         period_raw = _extract_labeled_value(
-            page1_lines, re.compile(r"^(?:Statement\s+Period|Billing\s+Cycle)\s*[:\-]?\s*(.*)$", re.IGNORECASE)
+            page1_lines,
+            re.compile(r"^(?:Statement\s+Period|Billing\s+Cycle)\s*[:\-]?\s*(.*)$", re.IGNORECASE),
         )
         period_search_text = period_raw or full_text
         period_m = re.search(
@@ -270,7 +285,10 @@ class ScapiaParser(BaseStatementParser):
         # 3. Extract Summary Balances (supports both multi-line Scapia PDFs and single-line text)
         tot_raw = _extract_labeled_value(
             page1_lines,
-            re.compile(r"^(?:Total\s*(?:Amount|Payment)?\s*Due|New\s*balance)\s*[:\-]?\s*(.*)$", re.IGNORECASE),
+            re.compile(
+                r"^(?:Total\s*(?:Amount|Payment)?\s*Due|New\s*balance)\s*[:\-]?\s*(.*)$",
+                re.IGNORECASE,
+            ),
         )
         total_due = _parse_signed_amount(tot_raw) if tot_raw else None
         if total_due is None:
@@ -324,7 +342,10 @@ class ScapiaParser(BaseStatementParser):
 
         pay_ref_raw = _extract_labeled_value(
             page1_lines,
-            re.compile(r"^(?:Payments\s*(?:/|and)\s*Refunds|Payments|Refunds)\s*[:\-]?\s*(.*)$", re.IGNORECASE),
+            re.compile(
+                r"^(?:Payments\s*(?:/|and)\s*Refunds|Payments|Refunds)\s*[:\-]?\s*(.*)$",
+                re.IGNORECASE,
+            ),
         )
         payments_refunds = _parse_signed_amount(pay_ref_raw) if pay_ref_raw else None
         if payments_refunds is None:
@@ -398,7 +419,9 @@ class ScapiaParser(BaseStatementParser):
 
                 while j < len(page_lines):
                     nxt = page_lines[j]
-                    if _SCAPIA_TX_DT_RE.match(nxt) or nxt.lower().startswith("all about your scapia"):
+                    if _SCAPIA_TX_DT_RE.match(nxt) or nxt.lower().startswith(
+                        "all about your scapia"
+                    ):
                         break
                     raw_lines.append(nxt)
                     m_amt = _SCAPIA_AMT_RE.match(nxt)
@@ -412,7 +435,14 @@ class ScapiaParser(BaseStatementParser):
                         # Trailing Scapia coins count (e.g. "20,400")
                         j += 1
                         continue
-                    if nxt.lower() in {"payment", "refund", "cashback", "reversal", "fee", "interest"}:
+                    if nxt.lower() in {
+                        "payment",
+                        "refund",
+                        "cashback",
+                        "reversal",
+                        "fee",
+                        "interest",
+                    }:
                         type_hint = nxt.lower()
                     elif (
                         nxt.lower() not in _SCAPIA_SKIP_LINES
@@ -428,7 +458,10 @@ class ScapiaParser(BaseStatementParser):
                     if type_hint == "payment" or "bill payment" in narration.lower():
                         tx_type = "PAYMENT"
                         is_credit = True
-                    elif type_hint in {"refund", "reversal", "cashback"} or "refund" in narration.lower():
+                    elif (
+                        type_hint in {"refund", "reversal", "cashback"}
+                        or "refund" in narration.lower()
+                    ):
                         tx_type = "REFUND"
                         is_credit = True
                     elif type_hint in {"fee", "interest"}:
@@ -456,9 +489,7 @@ class ScapiaParser(BaseStatementParser):
 
         # Strategy B: Single-line fallback (for plain-text/legacy Scapia statement layouts)
         if not transactions:
-            tx_date_regex = re.compile(
-                r"^(\d{1,2}\s+[A-Za-z]{3}\s+\d{4}|\d{2}[-/]\d{2}[-/]\d{4})"
-            )
+            tx_date_regex = re.compile(r"^(\d{1,2}\s+[A-Za-z]{3}\s+\d{4}|\d{2}[-/]\d{2}[-/]\d{4})")
             for pno, page_blocks in doc_struct.blocks_by_page.items():
                 for block in page_blocks:
                     for line in block.lines:
@@ -484,7 +515,11 @@ class ScapiaParser(BaseStatementParser):
                                 tx_type = "PAYMENT"
                             elif "refund" in line.lower() or "reversal" in line.lower():
                                 tx_type = "REFUND"
-                            elif "fee" in line.lower() or "interest" in line.lower() or "gst" in line.lower():
+                            elif (
+                                "fee" in line.lower()
+                                or "interest" in line.lower()
+                                or "gst" in line.lower()
+                            ):
                                 tx_type = "FEE"
 
                             narration = line[len(dt_str) :]

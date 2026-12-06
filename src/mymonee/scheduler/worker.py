@@ -105,7 +105,7 @@ class BackgroundScheduler:
         while self._running:
             try:
                 await self._run_periodic_jobs()
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 logger.error("Error during periodic scheduler run: %s", e)
 
             try:
@@ -182,7 +182,7 @@ class BackgroundScheduler:
         with session_factory() as session:
             try:
                 run_full_reconciliation(session)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 logger.warning("Periodic reconciliation error: %s", e)
 
     async def _run_periodic_jobs(self) -> None:

@@ -49,7 +49,9 @@ class DiscoveryRules:
     exclude_sender_patterns: list[re.Pattern[str]]
     providers: list[ProviderHint] = field(default_factory=list)
 
-    def build_gmail_query(self, *, after_date: str | None = None, newer_than_days: int | None = None) -> str:
+    def build_gmail_query(
+        self, *, after_date: str | None = None, newer_than_days: int | None = None
+    ) -> str:
         terms = [f'"{t}"' if " " in t else t for t in self.query_terms]
         # Prefer OR of distinctive finance terms; Gmail has query length limits so keep concise
         core = " OR ".join(terms[:12])
@@ -67,9 +69,7 @@ class DiscoveryRules:
         sender = (getattr(message, "sender", None) or "").lower()
         subject = (getattr(message, "subject", None) or "").lower()
         body = (
-            getattr(message, "body_text", None)
-            or getattr(message, "snippet", None)
-            or ""
+            getattr(message, "body_text", None) or getattr(message, "snippet", None) or ""
         ).lower()
 
         for pattern in self.exclude_sender_patterns:

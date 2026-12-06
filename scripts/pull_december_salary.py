@@ -27,7 +27,7 @@ from mymonee.db.session import init_engine
 from mymonee.ingestion.gmail.client import GmailApiSource
 from mymonee.parsers.axis import AxisBankParser
 from mymonee.parsers.base import EmailContext
-from mymonee.services.dashboard import get_overview, income_for_pay_period
+from mymonee.services.dashboard import income_for_pay_period
 
 
 def main() -> None:
@@ -65,7 +65,9 @@ def main() -> None:
     parsed_txs = axis_parser.parse(ctx)
     print(f"Parsed {len(parsed_txs)} transaction(s) from email:")
     for pt in parsed_txs:
-        print(f"  - Date: {pt.transaction_date} | Amount: {pt.amount} {pt.currency} | Type: {pt.transaction_type} | Merchant: {pt.merchant_raw} | Extra: {pt.extra}")
+        print(
+            f"  - Date: {pt.transaction_date} | Amount: {pt.amount} {pt.currency} | Type: {pt.transaction_type} | Merchant: {pt.merchant_raw} | Extra: {pt.extra}"
+        )
 
     if not parsed_txs:
         print("Error: AxisParser could not parse transaction from email.")
@@ -119,7 +121,10 @@ def main() -> None:
                 subcategory_id=salary_sub.id,
                 classification_confidence=1.0,
                 classification_source="rule",
-                classification_signals={"rule": "axis_salary", "channel_ref": "NEFT/CHASH00000000001/Sala"},
+                classification_signals={
+                    "rule": "axis_salary",
+                    "channel_ref": "NEFT/CHASH00000000001/Sala",
+                },
                 user_verified=True,
                 needs_review=False,
                 is_transfer=False,
@@ -136,7 +141,9 @@ def main() -> None:
             db_tx.user_verified = True
 
         if args.dry_run:
-            print("\n[DRY RUN] Would ingest December 31, 2025 Salary (265,681.00 INR) into Income -> Salary.")
+            print(
+                "\n[DRY RUN] Would ingest December 31, 2025 Salary (265,681.00 INR) into Income -> Salary."
+            )
             print("Run with --apply to commit.")
             return
 

@@ -10,35 +10,45 @@ from typing import Any, Protocol
 
 from googleapiclient.discovery import build
 
-from mymonee.config import Settings
+from mymonee.config import Settings, get_settings
 from mymonee.ingestion.gmail import mime as mime_utils
 from mymonee.ingestion.gmail.oauth import get_valid_credentials
 
 logger = logging.getLogger(__name__)
 
+_EXCLUDED_PATTERN_CACHE: dict[tuple[str, ...], tuple[re.Pattern[str], ...]] = {}
 
-EXCLUDED_RECIPIENT_PATTERNS: list[str] = [
-    r"\bjanedoe86@example\.com\b",
-]
+
+def _excluded_recipient_patterns() -> tuple[re.Pattern[str], ...]:
+    configured = tuple(get_settings().gmail.excluded_recipients)
+    if configured not in _EXCLUDED_PATTERN_CACHE:
+        _EXCLUDED_PATTERN_CACHE[configured] = tuple(
+            re.compile(pattern, re.IGNORECASE) for pattern in configured
+        )
+    return _EXCLUDED_PATTERN_CACHE[configured]
 
 
 def is_excluded_recipient_headers(headers: dict[str, str] | None) -> bool:
-    """Check if email headers explicitly indicate an excluded recipient (e.g. janedoe86@example.com without dots)."""
+    """Check whether headers name a recipient configured as an excluded alias."""
     if not headers:
         return False
+    recipient_keys = {
+        "to",
+        "delivered-to",
+        "x-original-to",
+        "x-forwarded-to",
+        "cc",
+        "bcc",
+        "envelope-to",
+        "recipient",
+    }
     for key, val in headers.items():
-        if key.lower() in (
-            "to",
-            "delivered-to",
-            "x-original-to",
-            "x-forwarded-to",
-            "cc",
-            "bcc",
-            "envelope-to",
-            "recipient",
+        if (
+            key.lower() in recipient_keys
+            and val
+            and any(p.search(str(val)) for p in _excluded_recipient_patterns())
         ):
-            if val and any(re.search(p, str(val), re.IGNORECASE) for p in EXCLUDED_RECIPIENT_PATTERNS):
-                return True
+            return True
     return False
 
 
@@ -159,7 +169,7 @@ class FixtureMessageSource:
         self._by_id = {m.id: m for m in messages}
         self._attachments = attachments or {}
 
-    def list_message_ids(self, query: str, *, max_results: int) -> list[str]:  # noqa: ARG002
+    def list_message_ids(self, query: str, *, max_results: int) -> list[str]:
         return list(self._by_id.keys())[:max_results]
 
     def get_message(self, message_id: str) -> GmailMessage:
@@ -179,4 +189,3 @@ class FixtureMessageSource:
 
     def get_profile_history_id(self) -> str | None:
         return None
-

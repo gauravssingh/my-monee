@@ -67,11 +67,24 @@ def _add_months_clamped(dt: datetime, months: int, preferred_day: int | None = N
     return datetime(year, month, day, tzinfo=dt.tzinfo or UTC)
 
 
+def _frequency_step_months(freq: str | None) -> int:
+    normalized = (freq or "monthly").strip().lower()
+    if normalized == "yearly":
+        return 12
+    if normalized in ("half_yearly", "semi_annual", "biannual"):
+        return 6
+    if normalized == "quarterly":
+        return 3
+    return 1
+
+
 def _sync_recurring_cycle(
     session: Session,
     rt: RecurringTransaction,
     target_year: int,
     target_month: int,
+    *,
+    month_candidates: list[Transaction] | None = None,
 ) -> dict[str, Any]:
     """Resolve payments linked to a RecurringTransaction and compute status for (target_year, target_month)."""
     links = session.scalars(
@@ -108,15 +121,18 @@ def _sync_recurring_cycle(
     month_start = datetime(target_year, target_month, 1, tzinfo=UTC)
     last_dom = calendar.monthrange(target_year, target_month)[1]
     month_end = datetime(target_year, target_month, last_dom, 23, 59, 59, tzinfo=UTC)
-    month_candidates = session.scalars(
-        select(Transaction).where(
-            Transaction.direction == "debit",
-            Transaction.transaction_date >= month_start,
-            Transaction.transaction_date <= month_end,
-            Transaction.transaction_type.notin_(["not_a_transaction", "declined"]),
-            Transaction.is_duplicate.is_(False),
+    if month_candidates is None:
+        month_candidates = list(
+            session.scalars(
+                select(Transaction).where(
+                    Transaction.direction == "debit",
+                    Transaction.transaction_date >= month_start,
+                    Transaction.transaction_date <= month_end,
+                    Transaction.transaction_type.notin_(["not_a_transaction", "declined"]),
+                    Transaction.is_duplicate.is_(False),
+                )
+            ).all()
         )
-    ).all()
 
     for cand in month_candidates:
         if cand.id in linked_ids:
@@ -195,7 +211,7 @@ def _sync_recurring_cycle(
     paid_amount = float(sum(float(tx.amount or 0) for tx in in_month)) if in_month else None
 
     freq = (rt.frequency or "monthly").lower()
-    step_months = 12 if freq == "yearly" else (3 if freq == "quarterly" else 1)
+    step_months = _frequency_step_months(freq)
 
     if paid_in_period and paid_date is not None:
         next_due = _add_months_clamped(paid_date, step_months, preferred_day)
@@ -215,6 +231,12 @@ def _sync_recurring_cycle(
         effective_due = datetime(
             target_year, target_month, min(preferred_day, last_dom), tzinfo=UTC
         )
+    elif not paid_in_period and step_months > 1 and rt.next_expected_date is not None:
+        target_ym = target_year * 12 + (target_month - 1)
+        base_ym = rt.next_expected_date.year * 12 + (rt.next_expected_date.month - 1)
+        diff_months = target_ym - base_ym
+        if diff_months > 0 and diff_months % step_months == 0:
+            effective_due = _add_months_clamped(rt.next_expected_date, diff_months, preferred_day)
 
     return {
         "expected_day": preferred_day,
@@ -231,6 +253,8 @@ def list_recurring(
     session: Annotated[Session, Depends(db_session)],
     year: int | None = Query(default=None, ge=2000, le=2100),
     month: int | None = Query(default=None, ge=1, le=12),
+    include_credit_cards: bool = Query(default=True),
+    include_statement_releases: bool = Query(default=True),
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
     target_year = year or now.year
@@ -248,19 +272,39 @@ def list_recurring(
         )
     ).all()
 
+    month_start = datetime(target_year, target_month, 1, tzinfo=UTC)
+    last_dom = calendar.monthrange(target_year, target_month)[1]
+    month_end = datetime(target_year, target_month, last_dom, 23, 59, 59, tzinfo=UTC)
+    month_candidates = list(
+        session.scalars(
+            select(Transaction).where(
+                Transaction.direction == "debit",
+                Transaction.transaction_date >= month_start,
+                Transaction.transaction_date <= month_end,
+                Transaction.transaction_type.notin_(["not_a_transaction", "declined"]),
+                Transaction.is_duplicate.is_(False),
+            )
+        ).all()
+    )
+
     cycle_cache: dict[str, dict[str, Any]] = {}
     for _, rt in [*subscriptions, *bills]:
         if rt.id not in cycle_cache:
-            cycle_cache[rt.id] = _sync_recurring_cycle(session, rt, target_year, target_month)
+            cycle_cache[rt.id] = _sync_recurring_cycle(
+                session,
+                rt,
+                target_year,
+                target_month,
+                month_candidates=month_candidates,
+            )
     session.commit()
 
     sub_items = []
     for s, rt in subscriptions:
         amount = float(s.amount) if s.amount else 0.0
         freq = rt.frequency if rt.frequency else "monthly"
-        annual = (
-            float(s.annual_cost) if s.annual_cost else (amount if freq == "yearly" else amount * 12)
-        )
+        step = _frequency_step_months(freq)
+        annual = float(s.annual_cost) if s.annual_cost else amount * (12 / step)
         meta = cycle_cache[rt.id]
         sub_items.append(
             {
@@ -302,17 +346,22 @@ def list_recurring(
             }
         )
 
-    existing_bill_names = {b.name for b, _ in bills}
-    cc_bill_items = compute_credit_card_recurring_bills(
-        session,
-        target_year,
-        target_month,
-        existing_bill_names=existing_bill_names,
-    )
-    bill_items.extend(cc_bill_items)
-    bill_items.sort(key=lambda b: (b["expected_day"] or 99, b["name"].lower()))
+    if include_credit_cards:
+        existing_bill_names = {b.name for b, _ in bills}
+        cc_bill_items = compute_credit_card_recurring_bills(
+            session,
+            target_year,
+            target_month,
+            existing_bill_names=existing_bill_names,
+        )
+        bill_items.extend(cc_bill_items)
+    bill_items.sort(key=lambda b: (b.get("due_date") or "9999-12-31", b["name"].lower()))
 
-    statement_releases = compute_statement_release_schedules(session, target_year, target_month)
+    statement_releases = (
+        compute_statement_release_schedules(session, target_year, target_month)
+        if include_statement_releases
+        else []
+    )
 
     return {
         "subscriptions": sub_items,
@@ -320,6 +369,26 @@ def list_recurring(
         "statement_releases": statement_releases,
         "detected": [],
     }
+
+
+@router.get("/credit-cards")
+def list_recurring_credit_card_bills(
+    session: Annotated[Session, Depends(db_session)],
+    year: int | None = Query(default=None, ge=2000, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
+) -> dict[str, Any]:
+    """Return live credit-card running-tally bills separately for progressive loading."""
+    now = datetime.now(UTC)
+    target_year = year or now.year
+    target_month = month or now.month
+    existing_bill_names = set(session.scalars(select(Bill.name)).all())
+    cc_bill_items = compute_credit_card_recurring_bills(
+        session,
+        target_year,
+        target_month,
+        existing_bill_names=existing_bill_names,
+    )
+    return {"credit_card_bills": cc_bill_items}
 
 
 @router.get("/{id}")

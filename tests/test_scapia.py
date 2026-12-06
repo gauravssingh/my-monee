@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from mymonee.parsers.base import EmailContext
 from mymonee.parsers.extract import extract_merchant, infer_direction
 from mymonee.parsers.scapia import ScapiaCardParser
-
 
 SCAPIA_BODY = """
 Your transaction was successful!
@@ -45,7 +44,7 @@ def test_scapia_parser_purchase() -> None:
         thread_id=None,
         sender="Scapia Federal Credit Card <scapiacards@federalbank.co.in>",
         subject="Your transaction was successful",
-        received_at=datetime(2026, 8, 12, 8, 0, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 12, 8, 0, tzinfo=UTC),
         body_text=SCAPIA_BODY,
         body_html=None,
     )
@@ -68,7 +67,7 @@ def test_scapia_parser_bill_payment() -> None:
         thread_id=None,
         sender="Scapia <alerts@scapia.cards>",
         subject="Bill payment successful!",
-        received_at=datetime(2026, 8, 21, 12, 13, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 21, 12, 13, tzinfo=UTC),
         body_text="Great news! We received your credit card bill payment in just 1.3 seconds. Card: Federal Bank XXXX-6402 Amount Paid: ₹99816.14 Paid Via: upi",
         body_html=None,
     )
@@ -91,7 +90,7 @@ def test_scapia_ignores_statement_email() -> None:
         thread_id=None,
         sender="Scapia Federal Credit Card <scapiacards@federalbank.co.in>",
         subject="Your Scapia Federal credit card statement for August, 2026",
-        received_at=datetime(2026, 8, 21, 12, 13, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 21, 12, 13, tzinfo=UTC),
         body_text="Your latest statement for the cycle 21 Jul 2026 - 20 Aug 2026 has landed. Total Amount Due ₹99816.14",
         body_html=None,
     )

@@ -224,7 +224,7 @@ def enrich_statement_metadata(session: Session, statement: CreditCardStatement) 
                 statement.total_amount_due = float(due_m.group(1).replace(",", ""))
             except ValueError:
                 logger.debug("Could not parse total amount due", exc_info=True)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug(f"Metadata enrichment skipped for statement {statement.id}: {exc}")
 
 
@@ -464,7 +464,7 @@ def ingest_candidate(
             content = source.get_attachment(
                 candidate.source_email_id, candidate.source_attachment_id
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error(f"Failed to download attachment {candidate.source_attachment_id}: {exc}")
             content = None
 
@@ -756,7 +756,7 @@ def extract_and_validate_statement(
             session.add(s_sum)
             if p_sum.total_due is not None:
                 statement.total_amount_due = p_sum.total_due
-            if p_sum.minimum_due is not None:
+            if p_sum.due_date is not None:
                 statement.payment_due_date = p_sum.due_date
             if p_sum.statement_date:
                 statement.statement_date = p_sum.statement_date
@@ -990,7 +990,7 @@ def discover_statements_from_source(
                 stmt = ingest_candidate(session, candidate, source=source)
                 session.commit()
                 results.append(stmt)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             session.rollback()
             logger.warning(f"Error processing message {msg_id} for statements: {exc}")
             if _is_gmail_rate_limit(exc):

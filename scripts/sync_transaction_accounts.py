@@ -39,14 +39,20 @@ def sync_transaction_accounts(execute: bool = False) -> None:
             # 1. Match by card last-4
             if card == "7315" or "7315" in acc_str or acc_str == "Axis Bank Credit Card":
                 target = "Axis Bank Credit Card (XX7315)"
-            elif card == "6402" or "6402" in acc_str or ("scapia_federal" in (tx.source or "") and card != "5287"):
+            elif (
+                card == "6402"
+                or "6402" in acc_str
+                or ("scapia_federal" in (tx.source or "") and card != "5287")
+            ):
                 target = "Scapia VISA Credit Card (XX6402)"
             elif card == "5287" or "5287" in acc_str:
                 target = "Scapia RuPay Credit Card (XX5287)"
             elif acc_str == "FASTag Wallet" or "Axis Bank FASTag" in (tx.description or ""):
                 target = "FASTag Wallet"
             # 2. Match by account digits or known sources
-            elif any(k in acc_str for k in ["4821", "804821", "Axis Bank", "PhonePe", "XXX000", "XXX111"]) or tx.source in [
+            elif any(
+                k in acc_str for k in ["4821", "804821", "Axis Bank", "PhonePe", "XXX000", "XXX111"]
+            ) or tx.source in [
                 "gmail:axis_alerts",
                 "gmail:axis_bank",
                 "gmail:upi_phonepe",
@@ -59,7 +65,9 @@ def sync_transaction_accounts(execute: bool = False) -> None:
             elif tx.financial_event_id:
                 posting = (
                     session.query(Posting)
-                    .filter(Posting.event_id == tx.financial_event_id, Posting.account_id.is_not(None))
+                    .filter(
+                        Posting.event_id == tx.financial_event_id, Posting.account_id.is_not(None)
+                    )
                     .first()
                 )
                 if posting and posting.account_id and posting.account_id in acc_map:
@@ -77,10 +85,10 @@ def sync_transaction_accounts(execute: bool = False) -> None:
                 updates.append((tx, tx.account, target))
 
         print(f"Found {len(updates)} transaction(s) requiring account normalization.")
-        
+
         breakdown: dict[str, int] = {}
         for _, old, new in updates:
-            key = f"{repr(old)} -> {repr(new)}"
+            key = f"{old!r} -> {new!r}"
             breakdown[key] = breakdown.get(key, 0) + 1
 
         for key, count in sorted(breakdown.items(), key=lambda x: -x[1]):
@@ -96,9 +104,13 @@ def sync_transaction_accounts(execute: bool = False) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Sync transaction account names to canonical ledger accounts.")
+    parser = argparse.ArgumentParser(
+        description="Sync transaction account names to canonical ledger accounts."
+    )
     parser.add_argument("--execute", action="store_true", help="Apply updates to database")
-    parser.add_argument("--dry-run", action="store_true", help="Preview updates without modifying DB")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Preview updates without modifying DB"
+    )
     args = parser.parse_args()
 
     if not args.execute and not args.dry_run:

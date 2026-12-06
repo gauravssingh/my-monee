@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -130,6 +131,45 @@ def _as_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC)
 
 
+def _superseded_reconciliation_event_ids(
+    session: Session,
+    account_id: str,
+    anchor_dt: datetime,
+) -> set[str]:
+    """Return balance_reconciliation event IDs already covered by a validated statement anchor.
+
+    Prevents pending-statement bridge entries from double-counting once the pending period's
+    statement arrives and advances the bank statement anchor, even if the bridge was dated
+    on the day the user confirmed their balance (after period end).
+    """
+    anchor_utc = _as_utc(anchor_dt)
+    anchor_date_str = anchor_utc.date().isoformat()
+    anchor_ym = anchor_utc.strftime("%Y-%m")
+
+    rows = session.execute(
+        select(FinancialEvent.id, FinancialEvent.metadata_json)
+        .join(Posting, Posting.event_id == FinancialEvent.id)
+        .where(
+            Posting.account_id == account_id,
+            FinancialEvent.event_type == "balance_reconciliation",
+        )
+    ).all()
+
+    superseded: set[str] = set()
+    for ev_id, meta in rows:
+        if not isinstance(meta, dict):
+            continue
+        pending_ym = meta.get("pending_statement_period")
+        bridge_anchor = meta.get("anchor_date")
+        if (isinstance(pending_ym, str) and len(pending_ym) == 7 and anchor_ym >= pending_ym) or (
+            isinstance(bridge_anchor, str)
+            and len(bridge_anchor) >= 10
+            and anchor_date_str > bridge_anchor[:10]
+        ):
+            superseded.add(ev_id)
+    return superseded
+
+
 def _unmatched_bank_payments_total(
     bank_payments: list[tuple[str, datetime, Decimal, str | None, str]],
     card_credit_events: list[tuple[str, datetime, Decimal]],
@@ -163,7 +203,12 @@ def _unmatched_bank_payments_total(
     return total
 
 
-def calculate_ledger_balances(session: Session) -> LedgerSummary:
+def calculate_ledger_balances(
+    session: Session,
+    *,
+    recon: Any = None,
+    cycle_metrics: dict[str, Any] | None = None,
+) -> LedgerSummary:
     """Calculate canonical balance projections from ledger postings."""
     from mymonee.services.credit_cards import (
         _resolve_cc_accounts,
@@ -173,8 +218,16 @@ def calculate_ledger_balances(session: Session) -> LedgerSummary:
 
     accounts = session.scalars(select(Account).order_by(Account.name)).all()
     anchors = _latest_bank_statement_anchors(session)
-    cc_recon = reconcile_credit_card_payments(session, apply_classification=False)
-    cc_cycle_metrics = compute_credit_card_cycle_metrics(session, recon=cc_recon)
+    cc_recon = (
+        recon
+        if recon is not None
+        else reconcile_credit_card_payments(session, apply_classification=False)
+    )
+    cc_cycle_metrics = (
+        cycle_metrics
+        if cycle_metrics is not None
+        else compute_credit_card_cycle_metrics(session, recon=cc_recon)
+    )
     _, _, secondary_to_primary = _resolve_cc_accounts(session)
     primary_to_secondaries: dict[str, list[str]] = {}
     for sec_id, prim_id in secondary_to_primary.items():
@@ -279,17 +332,21 @@ def calculate_ledger_balances(session: Session) -> LedgerSummary:
             cutoff = datetime(
                 anchor_dt.year, anchor_dt.month, anchor_dt.day, tzinfo=UTC
             ) + timedelta(days=1)
+            superseded_bridges = _superseded_reconciliation_event_ids(session, acc.id, anchor_dt)
+            post_filters = [
+                Posting.account_id == acc.id,
+                Posting.event_id.not_in(excluded_events),
+                FinancialEvent.event_date >= cutoff,
+            ]
+            if superseded_bridges:
+                post_filters.append(Posting.event_id.not_in(superseded_bridges))
             post_rows = session.execute(
                 select(
                     Posting.direction,
                     func.coalesce(func.sum(Posting.amount), 0),
                 )
                 .join(FinancialEvent, FinancialEvent.id == Posting.event_id)
-                .where(
-                    Posting.account_id == acc.id,
-                    Posting.event_id.not_in(excluded_events),
-                    FinancialEvent.event_date >= cutoff,
-                )
+                .where(*post_filters)
                 .group_by(Posting.direction)
             ).all()
             effective_opening = anchor_closing

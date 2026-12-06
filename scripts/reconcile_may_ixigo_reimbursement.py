@@ -1,8 +1,8 @@
 """Reconcile May 2026 Ixigo flight ticket booking and Alex Doe transfer.
 
 Usage:
-    python scripts/reconcile_may_ixigo_alex.py --dry-run
-    python scripts/reconcile_may_ixigo_alex.py --apply
+    python scripts/reconcile_may_ixigo_reimbursement.py --dry-run
+    python scripts/reconcile_may_ixigo_reimbursement.py --apply
 """
 
 from __future__ import annotations

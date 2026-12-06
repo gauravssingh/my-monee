@@ -1,7 +1,7 @@
 """Tests for Credit Card Statement Vault, Password Engine, and Ingestion Pipeline."""
 
 import io
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pypdf
@@ -96,18 +96,18 @@ def test_axis_bank_password_strategy():
 
 def test_pdf_validation_and_unlock(tmp_path: Path):
     plain_pdf = _create_sample_pdf()
-    is_valid, is_enc, pages, err = validate_pdf(plain_pdf)
+    is_valid, is_enc, pages, _err = validate_pdf(plain_pdf)
     assert is_valid is True
     assert is_enc is False
     assert pages == 1
 
     enc_pdf = _create_sample_pdf(password="secret123")
-    is_valid, is_enc, pages, err = validate_pdf(enc_pdf)
+    is_valid, is_enc, pages, _err = validate_pdf(enc_pdf)
     assert is_valid is True
     assert is_enc is True
 
     # Failed unlock
-    ok, res, err = unlock_pdf(enc_pdf, "wrongpassword")
+    ok, res, _err = unlock_pdf(enc_pdf, "wrongpassword")
     assert ok is False
     assert res is None
 
@@ -137,14 +137,14 @@ def test_vault_immutable_storage(tmp_path: Path):
 # --- Discovery Tests ---
 
 
-def test_discovery_heuristics():
+def test_discovery_heuristics(excluded_recipient_settings):
     msg = GmailMessage(
         id="msg_001",
         thread_id="t_001",
         sender="e-statement@hdfcbank.net",
         subject="HDFC Bank Credit Card Statement for Card ending 4321 for July 2026",
         snippet="Your e-statement is attached",
-        received_at=datetime(2026, 8, 1, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 1, tzinfo=UTC),
         label_ids=[],
         headers={},
         body_text="Dear Customer, attached is your statement",
@@ -169,7 +169,7 @@ def test_discovery_heuristics():
         sender="Scapia Federal Credit Card <scapiacards@federalbank.co.in>",
         subject="Your Scapia Federal credit card statement for July, 2026",
         snippet="Your credit card statement for 21 Jun 2026 - 20 Jul 2026 is here",
-        received_at=datetime(2026, 7, 21, tzinfo=timezone.utc),
+        received_at=datetime(2026, 7, 21, tzinfo=UTC),
         label_ids=[],
         headers={},
         body_text="Your credit card statement for 21 Jun 2026 - 20 Jul 2026 is here",
@@ -192,7 +192,7 @@ def test_discovery_heuristics():
         sender="loansupport@hdfcbank.net",
         subject="HDFC Bank e-Provisional-Statement - Home Loan Account Number - 64xxxx838",
         snippet="Please find attached your provisional statement",
-        received_at=datetime(2026, 7, 21, tzinfo=timezone.utc),
+        received_at=datetime(2026, 7, 21, tzinfo=UTC),
         label_ids=[],
         headers={},
         body_text="Home Loan Provisional Interest Certificate attached",
@@ -210,7 +210,7 @@ def test_discovery_heuristics():
         sender="estatements@icicibank.com",
         subject="ICICI Bank Statement from September 01, 2025 to September 30, 2025 for XXXXXXXX2746",
         snippet="Your e-statement for account ending 2746 is attached",
-        received_at=datetime(2025, 10, 1, tzinfo=timezone.utc),
+        received_at=datetime(2025, 10, 1, tzinfo=UTC),
         label_ids=[],
         headers={},
         body_text="Dear Customer, find attached your bank statement for account XXXXXXXX2746",
@@ -235,7 +235,7 @@ def test_discovery_heuristics():
         sender="statements@axis.bank.in",
         subject="Axis Bank Statement : Money Quotient for July 2026",
         snippet="Please find attached your statement for July 2026",
-        received_at=datetime(2026, 8, 1, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 1, tzinfo=UTC),
         label_ids=[],
         headers={"to": "jane.doe.86@example.com", "from": "statements@axis.bank.in"},
         body_text="Axis Bank statement attached",
@@ -259,7 +259,7 @@ def test_discovery_heuristics():
         sender="cc.statements@axis.bank.in",
         subject="Your Axis Rewards Credit Card ending XX51 - July 2026",
         snippet="Please find attached your credit card statement for July 2026",
-        received_at=datetime(2026, 8, 11, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 11, tzinfo=UTC),
         label_ids=[],
         headers={"to": "jane.doe.86@example.com", "from": "cc.statements@axis.bank.in"},
         body_text="Credit Card statement attached",
@@ -279,7 +279,7 @@ def test_discovery_heuristics():
         sender="scapiacards@federalbank.co.in",
         subject="Important Information: Key Fact Statement (KFS) for your Credit Card",
         snippet="Please find attached your Key Fact Statement",
-        received_at=datetime(2026, 6, 21, tzinfo=timezone.utc),
+        received_at=datetime(2026, 6, 21, tzinfo=UTC),
         label_ids=[],
         headers={},
         body_text="KFS attached",
@@ -297,7 +297,7 @@ def test_discovery_heuristics():
         sender="estatements@icicibank.com",
         subject="ICICI Bank Statement for account ending 2746",
         snippet="statement",
-        received_at=datetime(2025, 10, 1, tzinfo=timezone.utc),
+        received_at=datetime(2025, 10, 1, tzinfo=UTC),
         label_ids=[],
         headers={"to": "janedoe86@example.com"},
         body_text="statement",
@@ -313,7 +313,7 @@ def test_discovery_heuristics():
         sender="eforex@axisbank.com",
         subject="Axis Bank Forex Card Statement for July 2026",
         snippet="Forex card statement attached",
-        received_at=datetime(2026, 8, 1, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 1, tzinfo=UTC),
         label_ids=[],
         headers={"to": "jane.doe.86@example.com", "from": "eforex@axisbank.com"},
         body_text="Dear Customer, find attached your Forex Card statement",
@@ -465,9 +465,10 @@ def test_ingestion_encrypted_statement_manual_unlock(tmp_path: Path):
     assert prof_res.json()["configuration"]["custom_password"] is None
     assert prof_res.json()["configuration"]["has_custom_password"] is True
 
+    from sqlalchemy import select
+
     from mymonee.db.models import PasswordProfile
     from mymonee.db.session import get_session_factory
-    from sqlalchemy import select
 
     session = get_session_factory()()
     try:
@@ -508,7 +509,7 @@ def test_statement_transaction_match_api(tmp_path: Path):
         tx = StatementTransaction(
             id=new_id(),
             statement_id=stmt.id,
-            transaction_date=datetime(2026, 6, 1, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 6, 1, tzinfo=UTC),
             description="NOBROKER TECHNOLOGIES",
             amount=6858.00,
             debit_amount=6858.00,
@@ -556,7 +557,7 @@ def test_emi_detection_and_ledger_import(tmp_path: Path):
     """Test parsing, grouping, and importing EMI line items (Principal, Interest, GST)."""
     from mymonee.db.models import CreditCardStatement, StatementTransaction
     from mymonee.db.session import get_session_factory
-    from mymonee.statements.emi import parse_emi_details, categorize_statement_line_item
+    from mymonee.statements.emi import categorize_statement_line_item, parse_emi_details
 
     # 1. Test Regex parsing
     emi_p = parse_emi_details("EMI PRINCIPAL - 7/9, REF# 68265776 MEDICAL")
@@ -573,10 +574,14 @@ def test_emi_detection_and_ledger_import(tmp_path: Path):
     assert emi_i["installment"] == 7
 
     # 2. Test Smart Categorization
-    cat_p, _, dir_p, _ = categorize_statement_line_item("EMI PRINCIPAL - 7/9, REF# 68265776 MEDICAL", 8464.00)
+    cat_p, _, _dir_p, _ = categorize_statement_line_item(
+        "EMI PRINCIPAL - 7/9, REF# 68265776 MEDICAL", 8464.00
+    )
     assert cat_p == "healthcare"
 
-    cat_i, sub_i, _, _ = categorize_statement_line_item("EMI INTEREST - 7/9, REF# 68265776 MEDICAL", 387.00)
+    cat_i, sub_i, _, _ = categorize_statement_line_item(
+        "EMI INTEREST - 7/9, REF# 68265776 MEDICAL", 387.00
+    )
     assert cat_i == "fees-interest"
     assert sub_i == "emi-interest"
 
@@ -608,7 +613,7 @@ def test_emi_detection_and_ledger_import(tmp_path: Path):
         tx_p = StatementTransaction(
             id=new_id(),
             statement_id=stmt.id,
-            transaction_date=datetime(2026, 8, 10, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 10, tzinfo=UTC),
             description="EMI PRINCIPAL - 7/9, REF# 68265776 MEDICAL",
             amount=8464.00,
             debit_amount=8464.00,
@@ -617,7 +622,7 @@ def test_emi_detection_and_ledger_import(tmp_path: Path):
         tx_i = StatementTransaction(
             id=new_id(),
             statement_id=stmt.id,
-            transaction_date=datetime(2026, 8, 10, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 10, tzinfo=UTC),
             description="EMI INTEREST - 7/9, REF# 68265776 MEDICAL",
             amount=387.00,
             debit_amount=387.00,
@@ -626,7 +631,7 @@ def test_emi_detection_and_ledger_import(tmp_path: Path):
         tx_g = StatementTransaction(
             id=new_id(),
             statement_id=stmt.id,
-            transaction_date=datetime(2026, 8, 10, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 10, tzinfo=UTC),
             description="GST",
             amount=69.66,
             debit_amount=69.66,
@@ -681,7 +686,7 @@ def test_upi_rrn_exact_reconciliation_matching(tmp_path: Path):
     stmt_tx = StatementTransaction(
         id=new_id(),
         statement_id="stmt-1",
-        transaction_date=datetime(2026, 7, 27, 8, 0, tzinfo=timezone.utc),
+        transaction_date=datetime(2026, 7, 27, 8, 0, tzinfo=UTC),
         description=stmt_desc,
         amount=20.00,
         debit_amount=20.00,
@@ -690,7 +695,7 @@ def test_upi_rrn_exact_reconciliation_matching(tmp_path: Path):
     ledger_tx = Transaction(
         id=new_id(),
         source="gmail:axis",
-        transaction_date=datetime(2026, 7, 27, 8, 0, 44, tzinfo=timezone.utc),
+        transaction_date=datetime(2026, 7, 27, 8, 0, 44, tzinfo=UTC),
         amount=20.00,
         currency="INR",
         direction="outflow",
@@ -703,7 +708,3 @@ def test_upi_rrn_exact_reconciliation_matching(tmp_path: Path):
     assert res.matched_transaction_id == ledger_tx.id
     assert res.score == 1.0
     assert "934010000001" in res.reason
-
-
-
-

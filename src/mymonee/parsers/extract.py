@@ -84,6 +84,10 @@ _ACCOUNT_PREFIX_BEFORE_MASK = re.compile(
     r"\b(?:a/c|account|acct)(?:\s+(?:no\.?|number))?[\s.:#\-]*$",
     re.IGNORECASE,
 )
+_CUSTOMER_ID_PREFIX_BEFORE_MASK = re.compile(
+    r"\b(?:customer|cust)\s*id[\s.:#\-]*$",
+    re.IGNORECASE,
+)
 # Match UPI VPA handles (e.g. merchant@okaxis, user@axl), never email addresses (foo@bar.com).
 UPI_ID_PATTERN = re.compile(
     r"\b([a-zA-Z0-9.\-_]{2,}@[a-zA-Z0-9]{2,})(?![a-zA-Z0-9.\-_]*\.[a-zA-Z]{2,})\b"
@@ -304,8 +308,10 @@ def extract_card(text: str) -> str | None:
     if not re.search(r"\bcard\b", text, re.IGNORECASE):
         return None
     for match in CARD_PATTERN.finditer(text):
-        prefix = text[max(0, match.start() - 25) : match.start()]
-        if _ACCOUNT_PREFIX_BEFORE_MASK.search(prefix):
+        prefix = text[max(0, match.start() - 40) : match.start()]
+        if _ACCOUNT_PREFIX_BEFORE_MASK.search(prefix) or _CUSTOMER_ID_PREFIX_BEFORE_MASK.search(
+            prefix
+        ):
             continue
         return match.group(1)
     return None

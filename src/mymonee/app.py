@@ -9,6 +9,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -35,13 +37,11 @@ from mymonee.api.routes import (
     transactions,
 )
 from mymonee.config import Settings, get_settings
-from mymonee.db.session import get_session_factory, init_db
+from mymonee.db.session import init_db
 from mymonee.logging_setup import setup_logging
 from mymonee.parsers.bootstrap import bootstrap_parsers
-from mymonee.services.auth import invalidate_auth_cache, is_auth_configured, verify_session_token
-
-from contextlib import asynccontextmanager
 from mymonee.scheduler.worker import BackgroundScheduler
+from mymonee.services.auth import invalidate_auth_cache, is_auth_configured, verify_session_token
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if scheduler:
             await scheduler.stop()
         from mymonee.db.session import get_engine
+
         try:
             get_engine().dispose()
         except Exception:
@@ -103,19 +104,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def enforce_auth(request: Request, call_next):
         path = request.url.path
-        if path.startswith("/api/") and path not in _AUTH_EXEMPT_PATHS and not path.startswith(
-            _AUTH_EXEMPT_PREFIXES
+        if (
+            path.startswith("/api/")
+            and path not in _AUTH_EXEMPT_PATHS
+            and not path.startswith(_AUTH_EXEMPT_PREFIXES)
+            and is_auth_configured()
         ):
-            if is_auth_configured():
-                token = request.cookies.get(auth.COOKIE_NAME)
-                if not token:
-                    authorization = request.headers.get("authorization")
-                    if authorization and authorization.startswith("Bearer "):
-                        token = authorization.removeprefix("Bearer ").strip()
-                if not verify_session_token(None, token):
-                    return JSONResponse(
-                        status_code=401, content={"detail": "Authentication required"}
-                    )
+            token = request.cookies.get(auth.COOKIE_NAME)
+            if not token:
+                authorization = request.headers.get("authorization")
+                if authorization and authorization.startswith("Bearer "):
+                    token = authorization.removeprefix("Bearer ").strip()
+            if not verify_session_token(None, token):
+                return JSONResponse(status_code=401, content={"detail": "Authentication required"})
         return await call_next(request)
 
     # Registered after enforce_auth so it wraps outermost — CORS preflight
@@ -167,7 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     return FileResponse(dist / "index.html")
             except ValueError:
                 return FileResponse(dist / "index.html")
-            
+
             if candidate.is_file():
                 return FileResponse(candidate)
             return FileResponse(dist / "index.html")

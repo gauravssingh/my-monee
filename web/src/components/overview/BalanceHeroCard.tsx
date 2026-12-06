@@ -467,6 +467,12 @@ export default function BalanceHeroCard({
                                   ? `Due ${shortDateLabel(card.formal_due_date)}`
                                   : "Accruing"}
                             </div>
+                            {card.projected_emi_amount > 0 && (
+                              <div className="runway-router-emi-sub">
+                                Includes {formatMoney(card.projected_emi_amount, currency)} projected EMI
+                                {card.projected_emi_count ? ` · ${card.projected_emi_count} plan${card.projected_emi_count === 1 ? "" : "s"}` : ""}
+                              </div>
+                            )}
                           </div>
 
                           <div className="runway-router-actions">

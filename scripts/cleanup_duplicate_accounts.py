@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 
 from sqlalchemy import select
 
@@ -22,7 +21,7 @@ from mymonee.db.models import (
     RecurringTransaction,
     StatementAccount,
 )
-from mymonee.db.session import init_db, get_session_factory
+from mymonee.db.session import get_session_factory, init_db
 
 logger = logging.getLogger("mymonee.scripts.cleanup_duplicate_accounts")
 
@@ -67,7 +66,9 @@ def run_cleanup(*, execute: bool = False) -> int:
 
         print(f"Found {len(merges)} duplicate account(s) to merge:")
         for dup_acc, target_acc, postings_count in merges:
-            print(f"  • {dup_acc.name!r} (ID: {dup_acc.id[:8]}, {postings_count} postings) -> {target_acc.name!r} (ID: {target_acc.id[:8]})")
+            print(
+                f"  • {dup_acc.name!r} (ID: {dup_acc.id[:8]}, {postings_count} postings) -> {target_acc.name!r} (ID: {target_acc.id[:8]})"
+            )
 
         if not execute:
             print("\n[DRY RUN] No changes made. Run with --execute to apply the merge and cleanup.")
@@ -78,7 +79,9 @@ def run_cleanup(*, execute: bool = False) -> int:
 
         for dup_acc, target_acc, count in merges:
             # 1. Move postings
-            postings = session.scalars(select(Posting).where(Posting.account_id == dup_acc.id)).all()
+            postings = session.scalars(
+                select(Posting).where(Posting.account_id == dup_acc.id)
+            ).all()
             for p in postings:
                 p.account_id = target_acc.id
             total_postings_moved += len(postings)
@@ -90,7 +93,9 @@ def run_cleanup(*, execute: bool = False) -> int:
                 (CreditCardStatement, "account_id"),
                 (StatementAccount, "linked_account_id"),
             ]:
-                rows = session.scalars(select(model).where(getattr(model, attr) == dup_acc.id)).all()
+                rows = session.scalars(
+                    select(model).where(getattr(model, attr) == dup_acc.id)
+                ).all()
                 for r in rows:
                     setattr(r, attr, target_acc.id)
 
@@ -99,13 +104,19 @@ def run_cleanup(*, execute: bool = False) -> int:
             deleted_accounts += 1
 
         session.commit()
-        print(f"\n[EXECUTE COMPLETE] Successfully re-linked {total_postings_moved} postings and removed {deleted_accounts} duplicate accounts.")
+        print(
+            f"\n[EXECUTE COMPLETE] Successfully re-linked {total_postings_moved} postings and removed {deleted_accounts} duplicate accounts."
+        )
         return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Merge duplicate auto-created accounts into canonical accounts.")
-    parser.add_argument("--execute", action="store_true", help="Execute the merge and deletion (default is dry-run)")
+    parser = argparse.ArgumentParser(
+        description="Merge duplicate auto-created accounts into canonical accounts."
+    )
+    parser.add_argument(
+        "--execute", action="store_true", help="Execute the merge and deletion (default is dry-run)"
+    )
     parser.add_argument("--dry-run", action="store_true", help="Inspect without modifying")
     args = parser.parse_args(argv)
 
