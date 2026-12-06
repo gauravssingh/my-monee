@@ -228,6 +228,60 @@ def test_axis_bank_savings_parser():
     assert eq.difference < 0.01
 
 
+def test_axis_bank_savings_parser_reconstructs_no_grid_table_rows():
+    """Axis relationship statements place table columns in separate text blocks."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    for y, line in (
+        (60, "Axis Bank Limited"),
+        (80, "Statement of Axis Bank Account No: 921010045674821"),
+        (100, "Period: 01-10-2026 to 31-10-2026"),
+        (120, "Opening Balance: INR 10,000.00"),
+        (140, "Total Withdrawals: INR 1,000.00"),
+        (160, "Total Deposits: INR 500.00"),
+        (180, "Closing Balance: INR 9,500.00"),
+    ):
+        page.insert_text((35, y), line, fontsize=9)
+
+    # Put each cell in its own text block and omit table grid lines, as in the
+    # Axis Burgundy relationship statement format.
+    for x, heading in (
+        (35, "Date"),
+        (95, "Transaction details"),
+        (341, "Withdrawal"),
+        (433, "Deposits"),
+        (533, "Balance"),
+    ):
+        page.insert_text((x, 230), heading, fontsize=8)
+
+    rows = (
+        ("01-10-2026", "UPI transfer sent", "1,000.00", "0.00", "9,000.00"),
+        ("02-10-2026", "Salary /Sala", "0.00", "500.00", "9,500.00"),
+    )
+    for y, row in zip((250, 270), rows, strict=True):
+        for x, value in zip((35, 95, 341, 433, 533), row, strict=True):
+            page.insert_text((x, y), value, fontsize=8)
+
+    pdf_bytes = doc.tobytes()
+    doc.close()
+    result = AxisBankParser().parse(load_pdf_structure(pdf_bytes))
+
+    assert len(result.transactions) == 2
+    debit, credit = result.transactions
+    assert debit.debit_amount == 1000.0
+    assert debit.credit_amount is None
+    assert debit.running_balance == 9000.0
+    assert credit.debit_amount is None
+    assert credit.credit_amount == 500.0
+    assert credit.running_balance == 9500.0
+
+    report = StatementValidator().validate(result)
+    assert report.status == "VALIDATED"
+    assert report.warnings == []
+
+
 # --- 3. Axis Credit Card Parser Tests ---
 
 

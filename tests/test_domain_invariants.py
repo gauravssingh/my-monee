@@ -480,8 +480,17 @@ def test_bank_account_balance_is_never_negative_and_anchors_to_statement(mem_ses
         statement_type="BANK_ACCOUNT",
         statement_date=datetime(2026, 10, 31, tzinfo=UTC),
         original_filename="axis_oct.pdf",
+        status="VALIDATED",
     )
-    mem_session.add(stmt)
+    newer_unvalidated_stmt = CreditCardStatement(
+        account_id=anchored.id,
+        issuer="AXIS",
+        statement_type="BANK_ACCOUNT",
+        statement_period_end=datetime(2026, 11, 30, tzinfo=UTC),
+        original_filename="axis_nov_review.pdf",
+        status="REVIEW_REQUIRED",
+    )
+    mem_session.add_all([stmt, newer_unvalidated_stmt])
     mem_session.flush()
 
     sa = StatementAccount(
@@ -491,7 +500,14 @@ def test_bank_account_balance_is_never_negative_and_anchors_to_statement(mem_ses
         institution="AXIS",
         closing_balance=150000.0,
     )
-    mem_session.add(sa)
+    review_sa = StatementAccount(
+        statement_id=newer_unvalidated_stmt.id,
+        linked_account_id=anchored.id,
+        account_type="BANK",
+        institution="AXIS",
+        closing_balance=250000.0,
+    )
+    mem_session.add_all([sa, review_sa])
     mem_session.flush()
 
     summary = calculate_ledger_balances(mem_session)

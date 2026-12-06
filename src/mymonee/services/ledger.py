@@ -104,7 +104,7 @@ def _latest_bank_statement_anchors(session: Session) -> dict[str, tuple[datetime
             StatementAccount.linked_account_id.is_not(None),
             StatementAccount.closing_balance.is_not(None),
             CreditCardStatement.statement_type == "BANK_ACCOUNT",
-            CreditCardStatement.status.notin_(["INVALID_PDF", "NOT_A_STATEMENT"]),
+            CreditCardStatement.status == "VALIDATED",
         )
         .order_by(
             func.coalesce(

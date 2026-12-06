@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from mymonee.statements.extractor import PDFDocumentStructure, clean_amount
 from mymonee.statements.parsers.base import (
@@ -194,7 +194,16 @@ class AxisBankParser(BaseStatementParser):
                 except Exception:
                     pass
 
-        # Strategy B: Fallback to text blocks if table extraction returned no transactions
+        # Strategy B: Axis relationship statements often have a text-only table with no
+        # grid lines. PyMuPDF then exposes each column as a separate text block, so parse
+        # transaction rows by their shared vertical position instead of expecting a whole
+        # row to be present in one block.
+        layout_transactions = self._parse_layout_transactions(doc_struct)
+        if layout_transactions:
+            transactions = layout_transactions
+
+        # Strategy C: Fallback to text blocks for simple/synthetic PDFs where rows are
+        # already represented as complete lines.
         if not transactions:
             for pno, page_blocks in doc_struct.blocks_by_page.items():
                 for block in page_blocks:
@@ -280,3 +289,162 @@ class AxisBankParser(BaseStatementParser):
             transactions=transactions,
             confidence=1.0,
         )
+
+    @staticmethod
+    def _parse_layout_transactions(doc_struct: PDFDocumentStructure) -> list[ParsedStatementTransaction]:
+        """Read no-grid Axis tables by aligning date, amount, and balance columns on each page."""
+        if doc_struct.raw_doc is None:
+            return []
+
+        date_rx = re.compile(r"^\d{2}[-/]\d{2}[-/]\d{4}$")
+        amount_rx = re.compile(r"^-?[0-9,]+\.\d{2}$")
+        transactions: list[ParsedStatementTransaction] = []
+        row_idx = 0
+
+        for page_index in range(len(doc_struct.raw_doc)):
+            page = doc_struct.raw_doc[page_index]
+            words = page.get_text("words")
+            if not words:
+                continue
+
+            word_rows = [
+                {
+                    "x0": float(word[0]),
+                    "y": (float(word[1]) + float(word[3])) / 2,
+                    "x1": float(word[2]),
+                    "text": str(word[4]),
+                }
+                for word in words
+            ]
+
+            # Locate a transaction-table header. Relationship summary pages also contain
+            # a "Balance" heading, so require Date, Withdrawal, Deposits, and Balance on
+            # the same baseline and in the expected left-to-right order.
+            header = None
+            date_headers = [
+                word
+                for word in word_rows
+                if word["text"].lower().rstrip(":") == "date" and word["x0"] < 120
+            ]
+            for date_header in date_headers:
+                nearby = [
+                    word
+                    for word in word_rows
+                    if abs(word["y"] - date_header["y"]) <= 4
+                ]
+                withdrawal = next(
+                    (w for w in nearby if w["text"].lower().rstrip(":") == "withdrawal"),
+                    None,
+                )
+                deposits = next(
+                    (w for w in nearby if w["text"].lower().rstrip(":") == "deposits"),
+                    None,
+                )
+                balance = next(
+                    (w for w in nearby if w["text"].lower().rstrip(":") == "balance" and w["x0"] > 400),
+                    None,
+                )
+                if (
+                    withdrawal
+                    and deposits
+                    and balance
+                    and date_header["x0"] < withdrawal["x0"] < deposits["x0"] < balance["x0"]
+                ):
+                    header = (date_header, withdrawal, deposits, balance)
+                    break
+
+            if header is None:
+                continue
+
+            date_header, withdrawal_header, deposits_header, balance_header = header
+            column_centers = {
+                "debit": (withdrawal_header["x0"] + withdrawal_header["x1"]) / 2,
+                "credit": (deposits_header["x0"] + deposits_header["x1"]) / 2,
+                "balance": (balance_header["x0"] + balance_header["x1"]) / 2,
+            }
+            date_words = sorted(
+                (
+                    word
+                    for word in word_rows
+                    if word["x0"] < 100
+                    and word["y"] > date_header["y"] + 4
+                    and date_rx.fullmatch(word["text"])
+                ),
+                key=lambda word: word["y"],
+            )
+
+            for date_index, date_word in enumerate(date_words):
+                row_y = date_word["y"]
+                next_row_y = (
+                    date_words[date_index + 1]["y"]
+                    if date_index + 1 < len(date_words)
+                    else row_y + 18
+                )
+                row_amounts: dict[str, tuple[float, float]] = {}
+                for word in word_rows:
+                    if abs(word["y"] - row_y) > 2.5 or not amount_rx.fullmatch(word["text"].replace(" ", "")):
+                        continue
+                    center = (word["x0"] + word["x1"]) / 2
+                    column = min(column_centers, key=lambda key: abs(column_centers[key] - center))
+                    distance = abs(column_centers[column] - center)
+                    if distance > 60:
+                        continue
+                    if column not in row_amounts or distance < row_amounts[column][0]:
+                        row_amounts[column] = (distance, clean_amount(word["text"]) or 0.0)
+
+                debit = row_amounts.get("debit", (0.0, 0.0))[1]
+                credit = row_amounts.get("credit", (0.0, 0.0))[1]
+                running_balance = row_amounts.get("balance", (0.0, 0.0))[1]
+                if debit == 0 and credit == 0:
+                    continue
+
+                narration_words = [
+                    word
+                    for word in word_rows
+                    if word["x0"] > date_header["x1"] + 8
+                    and word["x1"] < withdrawal_header["x0"] - 8
+                    and row_y - 3 <= word["y"] < next_row_y - 2
+                ]
+                narration = " ".join(
+                    word["text"]
+                    for word in sorted(narration_words, key=lambda word: (word["y"], word["x0"]))
+                ).strip()
+                sep = "/" if "/" in date_word["text"] else "-"
+                try:
+                    transaction_date = datetime.strptime(
+                        date_word["text"], f"%d{sep}%m{sep}%Y"
+                    ).replace(tzinfo=UTC)
+                except ValueError:
+                    continue
+
+                debit_amount = debit if debit else None
+                credit_amount = credit if credit else None
+                transaction_type = "PURCHASE" if debit_amount is not None else "OTHER"
+                lower_narration = narration.lower()
+                if credit_amount and ("salary" in lower_narration or "/sala" in lower_narration):
+                    transaction_type = "TRANSFER"
+                if any(
+                    marker in lower_narration
+                    for marker in ("scapia", "creditcard payment", "credit card payment")
+                ):
+                    transaction_type = "PAYMENT"
+
+                row_idx += 1
+                transactions.append(
+                    ParsedStatementTransaction(
+                        transaction_date=transaction_date,
+                        description=narration or "Axis Bank Transaction",
+                        amount=abs(debit_amount if debit_amount is not None else credit_amount or 0.0),
+                        debit_amount=debit_amount,
+                        credit_amount=credit_amount,
+                        transaction_type=transaction_type,
+                        running_balance=running_balance or None,
+                        source_page=page_index + 1,
+                        source_row=row_idx,
+                        raw_text=f"{date_word['text']} | {narration} | {debit} | {credit} | {running_balance}",
+                        attribution_status="EXACT",
+                        statement_account_index=0,
+                    )
+                )
+
+        return transactions
