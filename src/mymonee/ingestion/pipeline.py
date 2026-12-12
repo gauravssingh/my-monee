@@ -319,10 +319,42 @@ def _apply_parsed_fields(
     tx.updated_at = utcnow()
 
 
+def _match_account_by_number(all_accounts: list[Account], account_ref: str) -> Account | None:
+    """Match a masked account reference (e.g. ****4821) to a bank account, then any account."""
+    raw_digits = "".join(re.findall(r"\d+", account_ref))
+    acc_clean = account_ref.replace("*", "").replace("X", "").strip()
+    last4 = raw_digits[-4:] if len(raw_digits) >= 4 else acc_clean
+    if not last4:
+        return None
+    for acc in sorted(
+        all_accounts,
+        key=lambda a: (a.status == "closed", a.account_type != "BANK", a.name),
+    ):
+        if acc.account_number_masked:
+            masked_digits = "".join(re.findall(r"\d+", acc.account_number_masked))
+            if masked_digits and masked_digits.endswith(last4):
+                return acc
+        if acc.card_last4 and acc.card_last4.strip() == last4:
+            return acc
+    return None
+
+
 def _get_or_create_account(session: Session, parsed: ParsedTransaction) -> Account:
     """Resolve an existing Account by card_last4, account_number_masked, UPI identifier, or name,
     creating one only as a fallback."""
     all_accounts = session.query(Account).all()
+
+    # A bank credit-card payment alert names both the debited bank account and the card.
+    # The bank account owns the debit; the card is only the counterparty.
+    extra = parsed.extra or {}
+    is_cc_payment = parsed.transaction_type == "transfer" and (
+        extra.get("subcategory_slug") == "credit-card-payment"
+        or "credit card payment" in (parsed.merchant_raw or "").lower()
+    )
+    if is_cc_payment and parsed.account and parsed.card:
+        matched_account = _match_account_by_number(all_accounts, parsed.account)
+        if matched_account is not None:
+            return matched_account
 
     # 1. Match by card last 4 digits (e.g. 7315, 5287, 6402)
     if parsed.card:
@@ -345,21 +377,9 @@ def _get_or_create_account(session: Session, parsed: ParsedTransaction) -> Accou
 
     # 2. Match by account number or masked account (e.g. ****4821, 804821, 4821)
     if parsed.account:
-        raw_digits = "".join(re.findall(r"\d+", parsed.account))
-        acc_clean = parsed.account.replace("*", "").replace("X", "").strip()
-        last4 = raw_digits[-4:] if len(raw_digits) >= 4 else acc_clean
-        if last4:
-            # Prefer active accounts and BANK accounts over CREDIT_CARD
-            for acc in sorted(
-                all_accounts,
-                key=lambda a: (a.status == "closed", a.account_type != "BANK", a.name),
-            ):
-                if acc.account_number_masked:
-                    masked_digits = "".join(re.findall(r"\d+", acc.account_number_masked))
-                    if masked_digits and masked_digits.endswith(last4):
-                        return acc
-                if acc.card_last4 and acc.card_last4.strip() == last4:
-                    return acc
+        matched_account = _match_account_by_number(all_accounts, parsed.account)
+        if matched_account is not None:
+            return matched_account
 
     # 3. Match by UPI ID
     if parsed.upi_id:

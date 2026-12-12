@@ -109,6 +109,22 @@ def test_get_or_create_account_ambiguous_last4(db_session: Session) -> None:
     assert resolved_card.id == card_acc.id
     assert resolved_card.account_type == "CREDIT_CARD"
 
+    # 3. A credit-card payment alert names both accounts; the bank account owns the debit
+    parsed_payment = ParsedTransaction(
+        amount=1200.0,
+        currency="INR",
+        transaction_date=datetime(2026, 8, 1, tzinfo=UTC),
+        direction="debit",
+        account="****4821",
+        card="7315",
+        transaction_type="transfer",
+        merchant_raw="Credit card payment",
+        extra={"subcategory_slug": "credit-card-payment", "is_transfer": True},
+    )
+    resolved_payment = _get_or_create_account(db_session, parsed_payment)
+    assert resolved_payment.id == bank_acc.id
+    assert resolved_payment.account_type == "BANK"
+
 
 def test_get_or_create_account_fallback_populates_identifiers(db_session: Session) -> None:
     # ParsedTransaction for a completely new card
