@@ -1,8 +1,8 @@
 """Reconcile February 2026 Sample Payee transfers and Hotel payments.
 
 Usage:
-    python scripts/reconcile_feb_payee_hotels.py --dry-run
-    python scripts/reconcile_feb_payee_hotels.py --apply
+    python scripts/reconcile_feb_reimbursements_hotels.py --dry-run
+    python scripts/reconcile_feb_reimbursements_hotels.py --apply
 """
 
 from __future__ import annotations
@@ -27,7 +27,9 @@ from mymonee.services.transactions import classify_transaction
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Reconcile Feb Sample Payee transfers and Hotel payments")
+    parser = argparse.ArgumentParser(
+        description="Reconcile Feb Sample Payee transfers and Hotel payments"
+    )
     parser.add_argument("--apply", action="store_true", help="Apply changes to database")
     parser.add_argument("--dry-run", action="store_true", help="Dry run without committing changes")
     args = parser.parse_args()
@@ -92,7 +94,9 @@ def main() -> None:
             session.scalars(select(Transaction).where(Transaction.id.in_(hotel_tx_ids))).all()
         )
 
-        print(f"\nFound {len(payee_txs)} Sample Payee transfers to classify under Transfers -> Sample Payee:")
+        print(
+            f"\nFound {len(payee_txs)} Sample Payee transfers to classify under Transfers -> Sample Payee:"
+        )
         for tx in payee_txs:
             print(
                 f"  - [{tx.id}] {tx.transaction_date} | {tx.direction.upper()} | "

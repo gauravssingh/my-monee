@@ -51,7 +51,7 @@ def test_account_profile_helpers():
     assert prof.get_dob_parts() == ("01", "01", "1990")
 
     prof2 = AccountProfile(name="A. B. Sample", dob="15/05/1990")
-    assert prof2.get_first_name_4() == "ABKu"
+    assert prof2.get_first_name_4() == "ABSa"
     assert prof2.get_dob_parts() == ("15", "05", "1990")
 
 
