@@ -119,6 +119,7 @@ class AxisCreditCardParser(BaseStatementParser):
         prev_bal = None
         payments = None
         purchases = None
+        refunds = None
         fees = None
 
         # Check for exact Axis CC Equation breakdown:
@@ -131,10 +132,11 @@ class AxisCreditCardParser(BaseStatementParser):
         if eq_m:
             prev_bal = clean_amount(eq_m.group(1))
             payments = clean_amount(eq_m.group(2))
-            credits_val = clean_amount(eq_m.group(3))
+            refunds = clean_amount(eq_m.group(3))
             purchases = clean_amount(eq_m.group(4))
             other_deb = clean_amount(eq_m.group(6))
-            fees = (credits_val or 0.0) + (other_deb or 0.0)
+            # Credits reduce the balance; they must not be folded into fees.
+            fees = other_deb
             total_due = clean_amount(eq_m.group(7))
 
         if total_due is None:
@@ -212,6 +214,7 @@ class AxisCreditCardParser(BaseStatementParser):
         summary = ParsedStatementSummary(
             previous_balance=prev_bal or 0.0,
             payments=payments or 0.0,
+            refunds=refunds or None,
             purchases=purchases or (total_due or 0.0),
             fees=fees or 0.0,
             total_due=total_due,
