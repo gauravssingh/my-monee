@@ -749,6 +749,17 @@ def test_parsers_reject_promos_reminders_notices_and_false_cash_withdrawals() ->
     )
 
 
+def test_emi_conversion_offer_is_not_an_emi_transaction() -> None:
+    from mymonee.parsers.extract import infer_transaction_type
+
+    conversion_offer = (
+        "Transaction amount INR 39764. To convert the Transaction into EMI, Click here."
+    )
+
+    assert infer_transaction_type(conversion_offer, "debit") == "purchase"
+    assert infer_transaction_type("EMI transaction debit, installment 3/12", "debit") == "emi"
+
+
 def test_flag_not_a_statement_dismisses_and_excludes_from_lists_and_ledger(
     db_session: Session, client
 ) -> None:

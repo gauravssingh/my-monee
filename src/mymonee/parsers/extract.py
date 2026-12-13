@@ -31,6 +31,9 @@ CREDIT_HINTS = re.compile(
 )
 REFUND_HINTS = re.compile(r"\b(refund|reversed|reversal|chargeback)\b", re.IGNORECASE)
 EMI_HINTS = re.compile(r"\b(emi|equated monthly)\b", re.IGNORECASE)
+EMI_CONVERSION_OFFER_HINTS = re.compile(
+    r"\bto\s+convert\s+(?:this|the)\s+transaction\s+into\s+emi\b", re.IGNORECASE
+)
 CASH_WITHDRAWAL_HINTS = re.compile(
     r"\b(?:atm\s+(?:cash\s+)?withdraw(?:al|n)?|cash\s+withdraw(?:al|n)?|"
     r"withdrawn?\s+(?:at|from|via)\s+(?:an\s+)?atm|atm\s+wdl)\b",
@@ -259,7 +262,7 @@ def infer_direction(text: str) -> str:
 def infer_transaction_type(text: str, direction: str) -> str:
     if REFUND_HINTS.search(text):
         return "refund"
-    if EMI_HINTS.search(text):
+    if EMI_HINTS.search(text) and not EMI_CONVERSION_OFFER_HINTS.search(text):
         return "emi_interest" if re.search(r"interest", text, re.IGNORECASE) else "emi"
     if re.search(r"\btransfer\b", text, re.IGNORECASE):
         return "transfer"
