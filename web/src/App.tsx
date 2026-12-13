@@ -99,6 +99,22 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [authConfigured, setAuthConfigured] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [oidcEnabled, setOidcEnabled] = useState(false);
+  const [oidcOnly, setOidcOnly] = useState(false);
+  const [oidcProviderName, setOidcProviderName] = useState<string | null>(null);
+  const [oidcLoginUrl, setOidcLoginUrl] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get("auth_error");
+    if (err) {
+      params.delete("auth_error");
+      const qs = params.toString();
+      const nextUrl = window.location.pathname + (qs ? `?${qs}` : "") + window.location.hash;
+      window.history.replaceState({}, "", nextUrl);
+    }
+    return err;
+  });
   const [syncing, setSyncing] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -180,6 +196,10 @@ export default function App() {
       .then((res) => {
         setAuthConfigured(res.configured);
         setAuthenticated(res.authenticated);
+        setOidcEnabled(Boolean(res.oidc_enabled));
+        setOidcOnly(Boolean(res.oidc_only));
+        setOidcProviderName(res.provider_name ?? null);
+        setOidcLoginUrl(res.oidc_login_url ?? null);
       })
       .catch((err) => {
         console.error("Failed to check auth status:", err);
@@ -192,13 +212,19 @@ export default function App() {
   }, []);
 
   const handleLogout = async () => {
+    let logoutUrl: string | null | undefined = null;
     try {
-      await api.authLogout();
+      const res = await api.authLogout();
+      logoutUrl = res.logout_url;
     } catch {
       // ignore
     }
     localStorage.removeItem("mymonee_auth_token");
+    setAuthError(null);
     setAuthenticated(false);
+    if (logoutUrl) {
+      window.location.assign(logoutUrl);
+    }
   };
 
   if (authLoading) {
@@ -213,6 +239,11 @@ export default function App() {
     return (
       <LockScreen
         configured={authConfigured}
+        oidcEnabled={oidcEnabled}
+        oidcOnly={oidcOnly}
+        providerName={oidcProviderName}
+        oidcLoginUrl={oidcLoginUrl}
+        initialError={authError}
         onAuthenticated={() => {
           setAuthConfigured(true);
           setAuthenticated(true);

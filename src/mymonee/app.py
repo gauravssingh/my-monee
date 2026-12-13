@@ -42,6 +42,7 @@ from mymonee.logging_setup import setup_logging
 from mymonee.parsers.bootstrap import bootstrap_parsers
 from mymonee.scheduler.worker import BackgroundScheduler
 from mymonee.services.auth import invalidate_auth_cache, is_auth_configured, verify_session_token
+from mymonee.services.oidc import OidcService
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.oidc_service = OidcService()
     invalidate_auth_cache()
 
     @app.middleware("http")

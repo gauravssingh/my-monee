@@ -820,6 +820,10 @@ export type IngestionResult = {
 export type AuthStatus = {
   configured: boolean;
   authenticated: boolean;
+  oidc_enabled?: boolean;
+  oidc_only?: boolean;
+  provider_name?: string | null;
+  oidc_login_url?: string | null;
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1226,7 +1230,7 @@ export const api = {
       body: JSON.stringify({ pin }),
     }),
   authLogout: () =>
-    request<{ success: boolean }>("/api/auth/logout", { method: "POST" }),
+    request<{ success: boolean; logout_url?: string | null }>("/api/auth/logout", { method: "POST" }),
   authChangePin: (old_pin: string, new_pin: string) =>
     request<{ success: boolean; token: string }>("/api/auth/change-pin", {
       method: "POST",
