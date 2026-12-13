@@ -1492,6 +1492,30 @@ export const api = {
         note?: string | null;
       }>
     >("/api/system/backups"),
+  getRollingBackup: () =>
+    request<{
+      enabled: boolean;
+      interval_minutes: number;
+      filename: string;
+      path: string;
+      exists: boolean;
+      size_bytes: number;
+      updated_at: string | null;
+      integrity_verified: boolean;
+      live_db_glob: string;
+    }>("/api/system/backups/rolling"),
+  refreshRollingBackup: () =>
+    request<{
+      enabled: boolean;
+      interval_minutes: number;
+      filename: string;
+      path: string;
+      exists: boolean;
+      size_bytes: number;
+      updated_at: string | null;
+      integrity_verified: boolean;
+      live_db_glob: string;
+    }>("/api/system/backups/rolling/refresh", { method: "POST" }),
   createBackup: (note?: string) =>
     request<{
       filename: string;

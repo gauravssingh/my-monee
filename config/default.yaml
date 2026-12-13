@@ -24,6 +24,12 @@ scheduler:
   enabled: true
   interval_minutes: 15
 
+backup:
+  rolling_snapshot_enabled: true
+  rolling_snapshot_filename: latest.db
+  rolling_snapshot_interval_minutes: 360
+  max_manual_snapshots: 5
+
 gmail:
   enabled: true
   auto_sync_enabled: true

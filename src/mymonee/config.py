@@ -114,6 +114,15 @@ class SchedulerConfig(BaseModel):
     interval_minutes: int = 15
 
 
+class BackupConfig(BaseModel):
+    """Consistent rolling SQLite snapshot configuration for external backups (e.g. Restic)."""
+
+    rolling_snapshot_enabled: bool = True
+    rolling_snapshot_filename: str = "latest.db"
+    rolling_snapshot_interval_minutes: int = Field(default=360, ge=5)
+    max_manual_snapshots: int = Field(default=5, ge=1)
+
+
 class GmailConfig(BaseModel):
     enabled: bool = True
     auto_sync_enabled: bool = True
@@ -237,6 +246,7 @@ class Settings(BaseSettings):
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
+    backup: BackupConfig = Field(default_factory=BackupConfig)
     gmail: GmailConfig = Field(default_factory=GmailConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)

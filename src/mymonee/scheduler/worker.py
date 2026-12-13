@@ -14,6 +14,7 @@ from mymonee.db.models import SyncState, utcnow
 from mymonee.db.session import get_session_factory
 from mymonee.ingestion.gmail.oauth import is_connected
 from mymonee.ingestion.pipeline import gmail_sync_lock, run_ingestion_pipeline
+from mymonee.services.backup import get_rolling_snapshot_status, refresh_rolling_snapshot
 from mymonee.services.reconciliation import run_full_reconciliation
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,7 @@ class BackgroundScheduler:
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._last_gmail_sync_attempt: float | None = None
+        self._last_rolling_snapshot_attempt: float | None = None
 
     async def start(self) -> None:
         if self._running:
@@ -185,6 +187,43 @@ class BackgroundScheduler:
             except Exception as e:
                 logger.warning("Periodic reconciliation error: %s", e)
 
+    def _rolling_snapshot_due(self, now_monotonic: float) -> bool:
+        backup_cfg = self.settings.backup
+        if not backup_cfg.rolling_snapshot_enabled:
+            return False
+        if not self.settings.database_path().exists():
+            return False
+
+        interval_secs = max(300, backup_cfg.rolling_snapshot_interval_minutes * 60)
+        if self._last_rolling_snapshot_attempt is not None:
+            return (now_monotonic - self._last_rolling_snapshot_attempt) >= interval_secs
+
+        status = get_rolling_snapshot_status(self.settings)
+        updated_at = status.get("updated_at")
+        if status.get("exists") and updated_at:
+            try:
+                last_dt = datetime.fromisoformat(str(updated_at))
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=UTC)
+                if (utcnow() - last_dt).total_seconds() < interval_secs:
+                    return False
+            except ValueError:
+                pass
+        return True
+
+    def _run_rolling_snapshot_sync(self) -> bool:
+        try:
+            meta = refresh_rolling_snapshot(self.settings)
+            logger.info(
+                "Updated rolling SQLite snapshot %s (%d bytes)",
+                meta["filename"],
+                meta["size_bytes"],
+            )
+            return True
+        except Exception as e:
+            logger.warning("Periodic rolling SQLite snapshot failed: %s", e)
+            return False
+
     async def _run_periodic_jobs(self) -> None:
         logger.debug("Executing scheduled maintenance tasks…")
         now_monotonic = time.monotonic()
@@ -195,6 +234,11 @@ class BackgroundScheduler:
                 self._last_gmail_sync_attempt = time.monotonic()
 
         await asyncio.to_thread(self._run_reconciliation_sync)
+
+        if await asyncio.to_thread(
+            self._rolling_snapshot_due, time.monotonic()
+        ) and await asyncio.to_thread(self._run_rolling_snapshot_sync):
+            self._last_rolling_snapshot_attempt = time.monotonic()
 
 
 _global_scheduler: BackgroundScheduler | None = None

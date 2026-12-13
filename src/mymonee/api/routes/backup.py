@@ -18,7 +18,9 @@ from mymonee.services.backup import (
     delete_backup,
     export_full_json_bundle,
     get_db_health,
+    get_rolling_snapshot_status,
     list_backups,
+    refresh_rolling_snapshot,
     restore_backup,
     vacuum_and_optimize,
 )
@@ -42,6 +44,17 @@ def db_health_route(settings: Settings = Depends(settings_dep)) -> dict[str, Any
 @router.post("/db-vacuum")
 def db_vacuum_route(settings: Settings = Depends(settings_dep)) -> dict[str, Any]:
     return vacuum_and_optimize(settings)
+
+
+@router.get("/backups/rolling")
+def rolling_backup_status_route(settings: Settings = Depends(settings_dep)) -> dict[str, Any]:
+    return get_rolling_snapshot_status(settings)
+
+
+@router.post("/backups/rolling/refresh")
+def refresh_rolling_backup_route(settings: Settings = Depends(settings_dep)) -> dict[str, Any]:
+    refresh_rolling_snapshot(settings)
+    return get_rolling_snapshot_status(settings)
 
 
 @router.get("/backups")

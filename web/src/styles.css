@@ -3653,6 +3653,56 @@ textarea.input {
   white-space: nowrap;
 }
 
+.settings-path-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-path-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-path-item:first-child {
+  padding-top: 0;
+}
+
+.settings-path-item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.settings-path-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--surface-muted, rgba(120, 120, 128, 0.08));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.settings-path-code {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: all;
+  min-width: 0;
+  flex: 1;
+}
+
+.settings-path-box .copy-btn {
+  flex-shrink: 0;
+}
+
 .badge-pill {
   display: inline-flex;
   align-items: center;

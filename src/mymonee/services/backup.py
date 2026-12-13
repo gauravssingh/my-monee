@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
-from datetime import datetime, timezone
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -91,8 +93,10 @@ def get_db_health(settings: Settings | None = None) -> dict[str, Any]:
                 "merchants": session.scalar(select(func.count()).select_from(Merchant)) or 0,
                 "categories": session.scalar(select(func.count()).select_from(Category)) or 0,
                 "rules": session.scalar(select(func.count()).select_from(ClassificationRule)) or 0,
-                "recurring": session.scalar(select(func.count()).select_from(RecurringTransaction)) or 0,
-                "statements": session.scalar(select(func.count()).select_from(CreditCardStatement)) or 0,
+                "recurring": session.scalar(select(func.count()).select_from(RecurringTransaction))
+                or 0,
+                "statements": session.scalar(select(func.count()).select_from(CreditCardStatement))
+                or 0,
                 "issues": session.scalar(select(func.count()).select_from(DataIssueFlag)) or 0,
             }
         except Exception as e:
@@ -146,46 +150,114 @@ def vacuum_and_optimize(settings: Settings | None = None) -> dict[str, Any]:
     }
 
 
+def _online_sqlite_backup(source_db_path: Path, dest_path: Path) -> int:
+    """Atomically snapshot source SQLite DB to dest_path via temp file and verify integrity."""
+    if not source_db_path.exists():
+        raise FileNotFoundError(f"Database file not found at {source_db_path}")
+
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest_path.parent / f".{dest_path.name}.tmp.{uuid.uuid4().hex[:8]}"
+
+    try:
+        source_conn = sqlite3.connect(str(source_db_path))
+        try:
+            try:
+                source_conn.execute("PRAGMA wal_checkpoint(FULL);")
+            except Exception:
+                pass
+            dest_conn = sqlite3.connect(str(tmp_path))
+            try:
+                with dest_conn:
+                    source_conn.backup(dest_conn)
+            finally:
+                dest_conn.close()
+        finally:
+            source_conn.close()
+
+        verify_conn = sqlite3.connect(f"file:{tmp_path}?mode=ro", uri=True)
+        try:
+            res = verify_conn.execute("PRAGMA integrity_check;").fetchone()
+            integrity_ok = res[0] == "ok" if res else False
+        finally:
+            verify_conn.close()
+
+        if not integrity_ok:
+            raise RuntimeError("Created backup failed integrity verification.")
+
+        os.replace(tmp_path, dest_path)
+        return dest_path.stat().st_size
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def refresh_rolling_snapshot(settings: Settings | None = None) -> dict[str, Any]:
+    """Atomically update the rolling SQLite snapshot (backups/latest.db) for external tools like Restic."""
+    settings = settings or get_settings()
+    b_dir = _backups_dir(settings)
+    filename = settings.backup.rolling_snapshot_filename or "latest.db"
+    dest_path = b_dir / filename
+
+    file_size = _online_sqlite_backup(settings.database_path(), dest_path)
+    meta = {
+        "filename": filename,
+        "path": str(dest_path),
+        "created_at": utcnow().isoformat(),
+        "size_bytes": file_size,
+        "integrity_verified": True,
+        "note": "Rolling Restic-safe snapshot",
+    }
+    meta_path = b_dir / f"{filename}.meta.json"
+    meta_path.write_text(json.dumps(meta, indent=2))
+    return meta
+
+
+def get_rolling_snapshot_status(settings: Settings | None = None) -> dict[str, Any]:
+    """Return status and path details for the rolling SQLite snapshot."""
+    settings = settings or get_settings()
+    b_dir = _backups_dir(settings)
+    filename = settings.backup.rolling_snapshot_filename or "latest.db"
+    target = b_dir / filename
+    meta_path = b_dir / f"{filename}.meta.json"
+
+    meta: dict[str, Any] = {}
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text())
+        except Exception:
+            pass
+
+    exists = target.exists() and target.is_file()
+    stat = target.stat() if exists else None
+    updated_at = meta.get("created_at") or (
+        datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat() if stat else None
+    )
+
+    return {
+        "enabled": bool(settings.backup.rolling_snapshot_enabled),
+        "interval_minutes": int(settings.backup.rolling_snapshot_interval_minutes),
+        "filename": filename,
+        "path": str(target),
+        "exists": exists,
+        "size_bytes": stat.st_size if stat else 0,
+        "updated_at": updated_at,
+        "integrity_verified": bool(meta.get("integrity_verified", True)) if exists else False,
+        "live_db_glob": f"{settings.database_path()}*",
+    }
+
+
 def create_backup_snapshot(
     settings: Settings | None = None,
     note: str | None = None,
 ) -> dict[str, Any]:
     """Create a consistent online SQLite backup snapshot using sqlite3.Connection.backup()."""
     settings = settings or get_settings()
-    source_db_path = settings.database_path()
-    if not source_db_path.exists():
-        raise FileNotFoundError(f"Database file not found at {source_db_path}")
-
     b_dir = _backups_dir(settings)
-    timestamp_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    timestamp_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
     backup_filename = f"mymonee_backup_{timestamp_str}.db"
     dest_path = b_dir / backup_filename
 
-    # Online backup (safe while concurrent reads/writes happen)
-    source_conn = sqlite3.connect(str(source_db_path))
-    try:
-        source_conn.execute("PRAGMA wal_checkpoint(FULL);")
-    except Exception:
-        pass
-    dest_conn = sqlite3.connect(str(dest_path))
-    with dest_conn:
-        source_conn.backup(dest_conn)
-    source_conn.close()
-    dest_conn.close()
-
-    # Verify backup integrity
-    verify_conn = sqlite3.connect(f"file:{dest_path}?mode=ro", uri=True)
-    cur = verify_conn.cursor()
-    cur.execute("PRAGMA integrity_check;")
-    res = cur.fetchone()
-    integrity_ok = res[0] == "ok" if res else False
-    verify_conn.close()
-
-    if not integrity_ok:
-        dest_path.unlink(missing_ok=True)
-        raise RuntimeError("Created backup failed integrity verification.")
-
-    file_size = dest_path.stat().st_size
+    file_size = _online_sqlite_backup(settings.database_path(), dest_path)
 
     # Write metadata sidecar JSON
     meta = {
@@ -198,8 +270,8 @@ def create_backup_snapshot(
     meta_path = b_dir / f"{backup_filename}.meta.json"
     meta_path.write_text(json.dumps(meta, indent=2))
 
-    # Apply retention policy: Keep last 15 backups
-    prune_old_backups(settings, keep_count=15)
+    # Apply retention policy based on configured manual snapshot limit
+    prune_old_backups(settings, keep_count=settings.backup.max_manual_snapshots)
 
     return meta
 
@@ -220,14 +292,17 @@ def list_backups(settings: Settings | None = None) -> list[dict[str, Any]]:
                 pass
 
         file_stat = f.stat()
-        backups.append({
-            "filename": f.name,
-            "path": str(f),
-            "size_bytes": file_stat.st_size,
-            "created_at": meta.get("created_at") or datetime.fromtimestamp(file_stat.st_mtime, tz=timezone.utc).isoformat(),
-            "integrity_verified": meta.get("integrity_verified", True),
-            "note": meta.get("note"),
-        })
+        backups.append(
+            {
+                "filename": f.name,
+                "path": str(f),
+                "size_bytes": file_stat.st_size,
+                "created_at": meta.get("created_at")
+                or datetime.fromtimestamp(file_stat.st_mtime, tz=UTC).isoformat(),
+                "integrity_verified": meta.get("integrity_verified", True),
+                "note": meta.get("note"),
+            }
+        )
     return backups
 
 
@@ -306,6 +381,7 @@ def restore_backup(
 
     # Re-initialize engine with target settings
     from mymonee.db.session import init_engine
+
     init_engine(settings)
 
     # Check health of restored database
@@ -394,7 +470,9 @@ def export_full_json_bundle(session: Session) -> dict[str, Any]:
             "is_refund": t.is_refund,
             "excludes_from_spending": t.excludes_from_spending,
         }
-        for t in session.scalars(select(Transaction).order_by(Transaction.transaction_date.desc())).all()
+        for t in session.scalars(
+            select(Transaction).order_by(Transaction.transaction_date.desc())
+        ).all()
     ]
 
     return {
