@@ -69,7 +69,10 @@ def main() -> None:
 
         # 1. Caratlane debits in February 2026 (including PAY*CARATLA and CARATLANE T)
         caratlane_stmt = select(Transaction).where(
-            (Transaction.merchant_raw.like("%caratla%") | Transaction.merchant_normalized.like("%caratla%"))
+            (
+                Transaction.merchant_raw.like("%caratla%")
+                | Transaction.merchant_normalized.like("%caratla%")
+            )
             & (Transaction.direction == "debit")
             & (Transaction.transaction_type != "declined")
             & (Transaction.transaction_date >= "2026-02-01")
@@ -89,7 +92,6 @@ def main() -> None:
             session.scalars(select(Transaction).where(Transaction.id.in_(alex_credit_ids))).all()
         )
 
-        all_target_txs = caratlane_txs + alex_credits
         print(f"\nFound {len(caratlane_txs)} Caratlane debits to mark as reimbursed:")
         for tx in caratlane_txs:
             print(
@@ -99,9 +101,7 @@ def main() -> None:
 
         print(f"\nFound {len(alex_credits)} Alex credits to classify into Transfers -> Alex:")
         for tx in alex_credits:
-            print(
-                f"  - [{tx.id}] {tx.transaction_date} | Amount: {tx.amount} {tx.currency}"
-            )
+            print(f"  - [{tx.id}] {tx.transaction_date} | Amount: {tx.amount} {tx.currency}")
 
         if args.dry_run:
             print(
@@ -111,14 +111,14 @@ def main() -> None:
             print("Run with --apply to commit.")
             return
 
-        print(f"\nApplying Caratlane debits mark_reimbursed...")
+        print("\nApplying Caratlane debits mark_reimbursed...")
         for tx in caratlane_txs:
             mark_reimbursed(session, tx.id)
             tx.excludes_from_spending = True
             tx.needs_review = False
             tx.user_verified = True
 
-        print(f"Applying Alex credits classification into Transfers -> Alex...")
+        print("Applying Alex credits classification into Transfers -> Alex...")
         for tx in alex_credits:
             tx.merchant_raw = "ALEX DOE"
             tx.merchant_normalized = "Alex Doe"
@@ -134,7 +134,9 @@ def main() -> None:
             tx.user_verified = True
 
         session.commit()
-        print(f"\nSuccessfully reconciled all {len(caratlane_txs)} Caratlane debits as reimbursed and {len(alex_credits)} Alex credits into Transfers -> Alex.")
+        print(
+            f"\nSuccessfully reconciled all {len(caratlane_txs)} Caratlane debits as reimbursed and {len(alex_credits)} Alex credits into Transfers -> Alex."
+        )
 
 
 if __name__ == "__main__":

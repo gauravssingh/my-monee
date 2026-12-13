@@ -31,7 +31,9 @@ from mymonee.services.transactions import (
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Reconcile May Ixigo flight tickets and Alex transfer")
+    parser = argparse.ArgumentParser(
+        description="Reconcile May Ixigo flight tickets and Alex transfer"
+    )
     parser.add_argument("--apply", action="store_true", help="Apply changes to database")
     parser.add_argument("--dry-run", action="store_true", help="Dry run without committing changes")
     args = parser.parse_args()
@@ -62,14 +64,22 @@ def main() -> None:
         alex_credit = session.get(Transaction, alex_credit_id)
         ixigo_invoice = session.get(Transaction, ixigo_invoice_id)
 
-        print(f"1. Ixigo Debit: [{ixigo_debit.id}] {ixigo_debit.transaction_date} | {ixigo_debit.amount} INR")
-        print(f"2. Alex Credit: [{alex_credit.id}] {alex_credit.transaction_date} | {alex_credit.amount} INR")
-        print(f"3. Ixigo Duplicate Invoice: [{ixigo_invoice.id}] {ixigo_invoice.transaction_date} | {ixigo_invoice.amount} INR")
+        print(
+            f"1. Ixigo Debit: [{ixigo_debit.id}] {ixigo_debit.transaction_date} | {ixigo_debit.amount} INR"
+        )
+        print(
+            f"2. Alex Credit: [{alex_credit.id}] {alex_credit.transaction_date} | {alex_credit.amount} INR"
+        )
+        print(
+            f"3. Ixigo Duplicate Invoice: [{ixigo_invoice.id}] {ixigo_invoice.transaction_date} | {ixigo_invoice.amount} INR"
+        )
 
         if args.dry_run:
             print("\n[DRY RUN] Would:")
             print("  - Mark Ixigo debit as reimbursed (excludes_from_spending=True)")
-            print(f"  - Classify Alex credit as Transfers -> Alex (is_transfer=True, excludes_from_spending=True)")
+            print(
+                "  - Classify Alex credit as Transfers -> Alex (is_transfer=True, excludes_from_spending=True)"
+            )
             print("  - Exclude duplicate Ixigo invoice email as non-transaction")
             print("Run with --apply to commit.")
             return
