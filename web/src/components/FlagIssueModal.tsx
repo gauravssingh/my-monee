@@ -93,8 +93,8 @@ export default function FlagIssueModal({ open, transactions, saving, error, onCl
 
         <header className="modal-header" style={{ flexShrink: 0, padding: "16px 20px 12px" }}>
           <div>
-            <h2 id={titleId} style={{ fontSize: "1.05rem", margin: 0 }}>{count === 1 ? "Flag data issue" : `Flag ${count} transactions`}</h2>
-            <p className="lead" style={{ margin: "4px 0 0", fontSize: "0.8rem", color: "var(--ink-muted)", lineHeight: 1.35 }}>
+            <h2 id={titleId}>{count === 1 ? "Flag data issue" : `Flag ${count} transactions`}</h2>
+            <p className="lead" style={{ margin: "4px 0 0", fontSize: "var(--text-sm)", lineHeight: 1.35 }}>
               Groups transactions for review under Data Issues without modifying raw data.
             </p>
           </div>

@@ -1,7 +1,9 @@
-import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import LockScreen from "./components/LockScreen";
+import CommandPaletteModal from "./components/CommandPaletteModal";
 import { api } from "./api";
+import { useTheme } from "./hooks/useTheme";
 import { useToast } from "./hooks/useToast";
 
 const OverviewPage = lazy(() => import("./pages/OverviewPage"));
@@ -91,12 +93,63 @@ function SyncNavButton({ syncing, onSync, className = "" }: SyncNavButtonProps) 
 
 export default function App() {
   const { showToast } = useToast();
+  const { theme, setTheme } = useTheme();
+  const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [authConfigured, setAuthConfigured] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [needsReviewCount, setNeedsReviewCount] = useState(0);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  const resolvedIsDark =
+    theme === "dark" ||
+    (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+  const toggleTheme = () => {
+    setTheme(resolvedIsDark ? "light" : "dark");
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdkOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  useEffect(() => {
+    setProfileOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const loadReviewCount = () => {
+      api
+        .overview()
+        .then((o) => setNeedsReviewCount(o.review?.needs_review_count ?? 0))
+        .catch(() => {});
+    };
+    loadReviewCount();
+    window.addEventListener("mymonee:sync-completed", loadReviewCount);
+    return () => window.removeEventListener("mymonee:sync-completed", loadReviewCount);
+  }, [authenticated]);
 
   const handleIncrementalSync = async () => {
     if (syncing) return;
@@ -168,215 +221,356 @@ export default function App() {
     );
   }
 
-  return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <NavLink to="/" style={{ display: "flex", alignItems: "center", gap: "10px", textDecoration: "none", color: "inherit" }}>
-            <img
-              src="/logo.png"
-              alt="MyMonee Logo"
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 8,
-                objectFit: "contain",
-                boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
-                flexShrink: 0,
-              }}
-            />
-            <div className="brand-mark">
-              MyMonee <span className="brand-tagline">.. my finances</span>
-            </div>
-          </NavLink>
-        </div>
+  const path = location.pathname;
+  const isHomeActive = path === "/";
+  const isTransactionsActive = path === "/transactions" || path === "/review" || path === "/data-issues";
+  const isCashFlowActive =
+    path === "/categories" ||
+    path.startsWith("/analytics") ||
+    path === "/recurring" ||
+    path === "/merchants";
+  const isBanksActive = path === "/accounts" || path === "/statements";
 
-        {/* Desktop Navigation */}
-        <nav className="nav desktop-nav">
-          <NavLink to="/" end>
-            Overview
-          </NavLink>
-          <div
-            className={`nav-dropdown ${dropdownOpen ? "open" : ""}`}
-            onMouseEnter={() => setDropdownOpen(true)}
-            onMouseLeave={() => setDropdownOpen(false)}
-          >
+  return (
+    <div className="app-layout">
+      {/* Desktop Top Navigation Bar (Fold-style Pill Shell) */}
+      <header className="desktop-topbar" aria-label="Main Navigation">
+        <div className="desktop-topbar-inner">
+          <div className="desktop-topbar-left">
+            <NavLink to="/" className="desktop-brand-btn" title="MyMonee Home">
+              <img src="/logo.png" alt="MyMonee Logo" />
+            </NavLink>
+
+            {/* Light / Dark Theme Pill Switch */}
             <button
               type="button"
-              className="nav-dropdown-toggle"
-              onClick={(e) => {
-                e.preventDefault();
-                setDropdownOpen((prev) => !prev);
-              }}
-              style={{
-                background: "none",
-                border: "none",
-                padding: "4px 0",
-                font: "inherit",
-                cursor: "pointer",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 4,
-              }}
+              className="theme-switch-pill"
+              onClick={toggleTheme}
+              title={resolvedIsDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              aria-label="Toggle light or dark mode"
             >
-              Transactions ▾
+              <span className={`theme-switch-knob ${resolvedIsDark ? "active" : ""}`}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                </svg>
+              </span>
+              <span className={`theme-switch-knob ${!resolvedIsDark ? "active" : ""}`}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              </span>
             </button>
-            <div className="nav-dropdown-content" onClick={() => setDropdownOpen(false)}>
-              <NavLink to="/transactions">Classified</NavLink>
-              <NavLink to="/review">Needs Review</NavLink>
-              <NavLink to="/data-issues">Data Issues</NavLink>
-              <NavLink to="/recurring">Recurring and Subscriptions</NavLink>
+
+            {/* Cmd + K Search Trigger */}
+            <button
+              type="button"
+              className="topbar-search-trigger"
+              onClick={() => setCmdkOpen(true)}
+              aria-label="Search anything (Command+K)"
+            >
+              <span className="topbar-search-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+                <span>Search anything</span>
+              </span>
+              <span className="topbar-kbd-group">
+                <span className="topbar-kbd">cmd</span>
+                <span className="topbar-kbd">k</span>
+              </span>
+            </button>
+          </div>
+
+          <div className="desktop-topbar-right">
+            <nav className="desktop-pill-nav" aria-label="Primary Sections">
+              <NavLink to="/" end className={`desktop-pill-link ${isHomeActive ? "active" : ""}`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+                  <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <span>Home</span>
+              </NavLink>
+              <NavLink to="/transactions" className={`desktop-pill-link ${isTransactionsActive ? "active" : ""}`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                  <path d="M8 8h8M8 12h8M8 16h5" />
+                </svg>
+                <span>Transactions</span>
+                {needsReviewCount > 0 && <span className="desktop-pill-badge">{needsReviewCount}</span>}
+              </NavLink>
+              <NavLink to="/categories" className={`desktop-pill-link ${isCashFlowActive ? "active" : ""}`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 3v18h18" />
+                  <path d="m19 9-5 5-4-4-3 3" />
+                </svg>
+                <span>Cash Flow</span>
+              </NavLink>
+              <NavLink to="/accounts" className={`desktop-pill-link ${isBanksActive ? "active" : ""}`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="3" x2="21" y1="22" y2="22" />
+                  <line x1="6" x2="6" y1="18" y2="11" />
+                  <line x1="10" x2="10" y1="18" y2="11" />
+                  <line x1="14" x2="14" y1="18" y2="11" />
+                  <line x1="18" x2="18" y1="18" y2="11" />
+                  <polygon points="12 2 20 7 4 7" />
+                </svg>
+                <span>Banks</span>
+              </NavLink>
+            </nav>
+
+            <button
+              type="button"
+              className="topbar-icon-square"
+              disabled={syncing}
+              onClick={() => void handleIncrementalSync()}
+              title={syncing ? "Syncing Gmail…" : "Sync Gmail"}
+              aria-label="Sync Gmail"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={syncing ? "spin" : ""}
+                aria-hidden="true"
+              >
+                <polyline points="23 4 23 10 17 10" />
+                <polyline points="1 20 1 14 7 14" />
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+              </svg>
+            </button>
+
+            <div className="topbar-popover-wrap" ref={profileRef}>
+              <button
+                type="button"
+                className="topbar-icon-square"
+                style={{ borderRadius: "50%" }}
+                onClick={() => setProfileOpen((v) => !v)}
+                title="Settings & Profile"
+                aria-label="Open settings and profile menu"
+                aria-expanded={profileOpen}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M20 21a8 8 0 0 0-16 0" />
+                </svg>
+              </button>
+
+              {profileOpen && (
+                <div className="topbar-popover-menu right" role="menu">
+                  <div className="topbar-popover-section">MyMonee Local</div>
+                  <NavLink to="/settings" className="topbar-popover-item">
+                    <span>Settings &amp; Gmail</span>
+                  </NavLink>
+                  <button
+                    type="button"
+                    className="topbar-popover-item"
+                    disabled={syncing}
+                    onClick={() => {
+                      setProfileOpen(false);
+                      void handleIncrementalSync();
+                    }}
+                  >
+                    <span>{syncing ? "Syncing Gmail…" : "Sync Gmail Now"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="topbar-popover-item"
+                    onClick={toggleTheme}
+                  >
+                    <span>Appearance: {resolvedIsDark ? "Dark" : "Light"}</span>
+                  </button>
+                  {authConfigured && (
+                    <>
+                      <div className="topbar-popover-divider" />
+                      <button
+                        type="button"
+                        className="topbar-popover-item danger"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          void handleLogout();
+                        }}
+                      >
+                        <span>Lock Session</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
-          <NavLink to="/categories">Categories</NavLink>
-          <NavLink to="/accounts">Accounts</NavLink>
-          <NavLink to="/merchants">Merchants</NavLink>
-          <SyncNavButton syncing={syncing} onSync={() => void handleIncrementalSync()} />
-          <NavLink
-            to="/settings"
-            title="Settings"
-            aria-label="Settings"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              padding: "4px 8px",
-              lineHeight: 1,
-            }}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-          </NavLink>
-        </nav>
-
-        {/* Mobile Navigation Controls */}
-        <div className="mobile-nav-controls">
-          <SyncNavButton
-            syncing={syncing}
-            onSync={() => void handleIncrementalSync()}
-            className="btn icon-btn"
-          />
-          <NavLink
-            to="/settings"
-            title="Settings"
-            aria-label="Settings"
-            className="btn icon-btn"
-            style={{ width: 38, height: 38, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-          </NavLink>
-          <button
-            type="button"
-            className="mobile-nav-toggle"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Open mobile menu"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
-          </button>
         </div>
       </header>
 
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <>
-          <div className="mobile-drawer-backdrop" onClick={() => setMobileMenuOpen(false)} />
-          <div className="mobile-drawer" role="dialog" aria-modal="true" aria-label="Mobile navigation">
-            <div className="mobile-drawer-header">
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <img src="/logo.png" alt="MyMonee" style={{ width: 28, height: 28, borderRadius: 6 }} />
-                <strong style={{ fontSize: "1.1rem", fontFamily: "var(--font-display)" }}>MyMonee</strong>
+      <CommandPaletteModal
+        open={cmdkOpen}
+        onClose={() => setCmdkOpen(false)}
+        onSync={() => void handleIncrementalSync()}
+        onToggleTheme={toggleTheme}
+      />
+
+      {/* Main Viewport */}
+      <div className="app-main-viewport">
+        {/* Mobile Topbar (< 1024px) */}
+        <header className="mobile-topbar">
+          <NavLink to="/" className="mobile-brand">
+            <img
+              src="/logo.png"
+              alt="MyMonee"
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 6,
+                objectFit: "contain",
+                flexShrink: 0,
+              }}
+            />
+            <span className="mobile-brand-title">MyMonee</span>
+          </NavLink>
+
+          <div className="mobile-topbar-controls">
+            <SyncNavButton
+              syncing={syncing}
+              onSync={() => void handleIncrementalSync()}
+              className="btn icon-btn"
+            />
+            <NavLink
+              to="/settings"
+              title="Settings"
+              aria-label="Settings"
+              className="btn icon-btn"
+              style={{ width: 36, height: 36, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
+            </NavLink>
+            <button
+              type="button"
+              className="mobile-nav-toggle btn icon-btn"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open mobile menu"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12" /><line x1="4" x2="20" y1="6" y2="6" /><line x1="4" x2="20" y1="18" y2="18" /></svg>
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
+          <>
+            <div className="mobile-drawer-backdrop" onClick={() => setMobileMenuOpen(false)} />
+            <div className="mobile-drawer" role="dialog" aria-modal="true" aria-label="Mobile navigation">
+              <div className="mobile-drawer-header">
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <img src="/logo.png" alt="MyMonee" style={{ width: 28, height: 28, borderRadius: 6 }} />
+                  <strong style={{ fontSize: "1.1rem", fontFamily: "var(--font-display)", fontWeight: 700 }}>MyMonee</strong>
+                </div>
+                <button
+                  type="button"
+                  className="btn icon-btn"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close menu"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+                </button>
               </div>
-              <button
-                type="button"
-                className="btn icon-btn"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="Close menu"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-              </button>
-            </div>
-            <nav className="mobile-drawer-nav">
-              <NavLink to="/" end onClick={() => setMobileMenuOpen(false)}>
-                Overview
-              </NavLink>
-              <NavLink to="/categories" onClick={() => setMobileMenuOpen(false)}>
-                Categories Deep Dive
-              </NavLink>
-              <div className="mobile-drawer-section-title">Transactions</div>
-              <NavLink to="/transactions" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
-                Classified
-              </NavLink>
-              <NavLink to="/review" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
-                Needs Review
-              </NavLink>
-              <NavLink to="/data-issues" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
-                Data Issues
-              </NavLink>
-              <NavLink to="/recurring" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
-                Recurring &amp; Subscriptions
-              </NavLink>
-              <div className="mobile-drawer-section-title">Management</div>
-              <NavLink to="/accounts" onClick={() => setMobileMenuOpen(false)}>
-                Accounts
-              </NavLink>
-              <NavLink to="/merchants" onClick={() => setMobileMenuOpen(false)}>
-                Merchants
-              </NavLink>
-              <NavLink to="/settings" onClick={() => setMobileMenuOpen(false)}>
-                Settings
-              </NavLink>
-              {authConfigured && (
+              <nav className="mobile-drawer-nav">
+                <NavLink to="/" end onClick={() => setMobileMenuOpen(false)}>
+                  Home
+                </NavLink>
+                <div className="mobile-drawer-section-title">Transactions</div>
+                <NavLink to="/transactions" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Classified
+                </NavLink>
+                <NavLink to="/review" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Needs Review
+                </NavLink>
+                <NavLink to="/data-issues" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Data Issues
+                </NavLink>
+                <div className="mobile-drawer-section-title">Cash Flow</div>
+                <NavLink to="/categories" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Categories Deep Dive
+                </NavLink>
+                <NavLink to="/recurring" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Recurring &amp; Subscriptions
+                </NavLink>
+                <NavLink to="/merchants" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Merchants
+                </NavLink>
+                <div className="mobile-drawer-section-title">Banks</div>
+                <NavLink to="/accounts" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Accounts
+                </NavLink>
+                <NavLink to="/statements" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Statements Vault
+                </NavLink>
+                <div className="mobile-drawer-section-title">System</div>
+                <NavLink to="/settings" className="mobile-drawer-sublink" onClick={() => setMobileMenuOpen(false)}>
+                  Settings &amp; Gmail
+                </NavLink>
+              </nav>
+              <div className="mobile-drawer-footer">
                 <button
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    handleLogout();
+                    void handleLogout();
                   }}
-                  className="btn quiet"
-                  style={{ marginTop: 12, textAlign: "left", width: "100%", padding: "10px 12px", color: "var(--danger)" }}
+                  className="mobile-drawer-lock-btn"
+                  title="Lock Session"
                 >
-                  🔒 Lock Session
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                  </svg>
+                  <span>Lock Session</span>
                 </button>
-              )}
-            </nav>
-          </div>
-        </>
-      )}
+              </div>
+            </div>
+          </>
+        )}
 
-      <ErrorBoundary>
-        <Suspense fallback={<div style={{ padding: "48px 24px", textAlign: "center", color: "var(--ink-muted)", fontSize: "0.9rem" }}>Loading view…</div>}>
-          <Routes>
-            <Route path="/" element={<OverviewPage />} />
-            <Route path="/categories" element={<CategoryAnalyticsPage />} />
-            <Route path="/analytics/category/:categoryId?" element={<CategoryAnalyticsPage />} />
-            <Route path="/analytics" element={<Navigate to="/categories" replace />} />
-            <Route path="/transactions" element={<TransactionsPage />} />
-            <Route path="/recurring" element={<RecurringPage />} />
-            <Route path="/merchants" element={<MerchantsPage />} />
-            <Route path="/review" element={<TransactionsPage needsReview />} />
-            <Route path="/data-issues" element={<DataIssuesPage />} />
-            <Route path="/issues" element={<Navigate to="/data-issues" replace />} />
-            <Route path="/onboarding" element={<OnboardingPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/accounts" element={<AccountsPage />} />
-            <Route path="/statements" element={<CreditCardStatementsPage />} />
-            <Route path="/system" element={<Navigate to="/settings" replace />} />
-          </Routes>
-        </Suspense>
-      </ErrorBoundary>
+        <main className="app-main-content">
+          <ErrorBoundary>
+            <Suspense fallback={<div style={{ padding: "48px 24px", textAlign: "center", color: "var(--ink-muted)", fontSize: "0.9rem" }}>Loading view…</div>}>
+              <Routes>
+                <Route path="/" element={<OverviewPage />} />
+                <Route path="/categories" element={<CategoryAnalyticsPage />} />
+                <Route path="/analytics/category/:categoryId?" element={<CategoryAnalyticsPage />} />
+                <Route path="/analytics" element={<Navigate to="/categories" replace />} />
+                <Route path="/transactions" element={<TransactionsPage />} />
+                <Route path="/recurring" element={<RecurringPage />} />
+                <Route path="/merchants" element={<MerchantsPage />} />
+                <Route path="/review" element={<TransactionsPage needsReview />} />
+                <Route path="/data-issues" element={<DataIssuesPage />} />
+                <Route path="/issues" element={<Navigate to="/data-issues" replace />} />
+                <Route path="/onboarding" element={<OnboardingPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/accounts" element={<AccountsPage />} />
+                <Route path="/statements" element={<CreditCardStatementsPage />} />
+                <Route path="/system" element={<Navigate to="/settings" replace />} />
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
+        </main>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NavLink } from "react-router-dom";
 import {
   api,
   type DataIssue,
@@ -12,6 +13,8 @@ import SortHeader from "../components/SortHeader";
 import PageHeader from "../components/common/PageHeader";
 import SegmentedControl from "../components/common/SegmentedControl";
 import Badge from "../components/common/Badge";
+import SurfaceCard from "../components/common/SurfaceCard";
+import EmptyState from "../components/common/EmptyState";
 import { formatDate, formatDateTime, formatIssueType, formatMoney } from "../format";
 
 type IssueSortBy = "created_at" | "issue_type" | "merchant" | "amount" | "details" | "source";
@@ -241,7 +244,19 @@ export default function DataIssuesPage() {
   const totalPages = Math.ceil(total / pageSize) || 1;
 
   return (
-    <section className="panel section" style={{ maxWidth: 1160, margin: "0 auto" }}>
+    <section className="data-issues-page-container" style={{ width: "100%", animation: "rise 0.3s ease both" }}>
+      <div className="subpage-pill-strip" role="navigation" aria-label="Transaction views">
+        <NavLink to="/transactions" end className="subpage-pill-link">
+          Classified
+        </NavLink>
+        <NavLink to="/review" className="subpage-pill-link">
+          Needs Review
+        </NavLink>
+        <NavLink to="/data-issues" className="subpage-pill-link">
+          Data Issues
+        </NavLink>
+      </div>
+
       {/* Header */}
       <PageHeader
         title="Data Issues"
@@ -251,8 +266,9 @@ export default function DataIssuesPage() {
       {/* ───────────────────────────────────────────────────────────── */}
       {/* STICKY FILTER BAR                                             */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="sticky-filters">
-        {/* Top Row: Search + Status Segmented Control + Page Size */}
+      <div className="sticky-filters" style={{ background: "transparent", borderBottom: "none", padding: "0 0 16px 0" }}>
+        <SurfaceCard variant="standard" padding="sm" style={{ boxShadow: "var(--shadow-sm)" }}>
+          {/* Top Row: Search + Status Segmented Control + Page Size */}
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", justifyContent: "space-between", marginBottom: "10px" }}>
           <div style={{ flex: "1 1 300px", minWidth: "240px" }}>
             <input
@@ -405,6 +421,7 @@ export default function DataIssuesPage() {
             })}
           </div>
         )}
+        </SurfaceCard>
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -437,12 +454,18 @@ export default function DataIssuesPage() {
       {/* DATA ISSUES TABLE                                             */}
       {/* ───────────────────────────────────────────────────────────── */}
       {filteredAndSortedItems.length === 0 ? (
-        <div className="empty" style={{ padding: "36px 0" }}>
-          {status === "open" ? "No open data issues. All transactions look clean." : `No ${status} data issues found.`}
-        </div>
+        <EmptyState
+          title={status === "open" ? "No open data issues" : `No ${status} data issues found`}
+          description={
+            status === "open"
+              ? "All transactions and parsers look verified. No extraction flags require review."
+              : `No data issues matching status '${status}' were found.`
+          }
+        />
       ) : (
-        <div className="table-wrap">
-          <div className="tx-table-desktop">
+        <SurfaceCard padding="none" style={{ overflow: "hidden", marginBottom: 20 }}>
+          {/* Desktop Table View (>= 768px) with internal scrolling and sticky headers */}
+          <div className="tx-table-desktop table-scroll-container">
             <table>
               <thead>
                 <tr>
@@ -750,12 +773,12 @@ export default function DataIssuesPage() {
               alignItems: "center",
               flexWrap: "wrap",
               gap: 12,
-              marginTop: 14,
-              padding: "12px 16px",
+              marginTop: 0,
+              padding: "12px 18px",
               background: "var(--surface)",
-              border: "1px solid var(--line)",
-              borderRadius: "var(--radius-sm)",
-              fontSize: "0.875rem",
+              borderTop: "1px solid var(--border)",
+              borderRadius: "0 0 var(--radius-md) var(--radius-md)",
+              fontSize: "0.85rem",
             }}
           >
             <div>
@@ -787,7 +810,7 @@ export default function DataIssuesPage() {
               </div>
             )}
           </div>
-        </div>
+        </SurfaceCard>
       )}
 
       {/* Email Viewer Modal */}

@@ -29,7 +29,7 @@ def _configure_sqlite(engine: Engine) -> None:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA busy_timeout=30000")
         cursor.execute("PRAGMA cache_size=-64000")
         cursor.execute("PRAGMA mmap_size=268435456")
         cursor.execute("PRAGMA temp_store=MEMORY")
@@ -65,7 +65,7 @@ def init_engine(settings: Settings | None = None) -> Engine:
     if _engine is not None:
         try:
             _engine.dispose()
-        except Exception:  # noqa: BLE001, S110
+        except Exception:
             pass
     settings = settings or get_settings()
     db_path = settings.database_path().resolve()
@@ -75,6 +75,7 @@ def init_engine(settings: Settings | None = None) -> Engine:
         _sqlite_url(db_path),
         echo=settings.database.echo,
         future=True,
+        connect_args={"timeout": 30.0},
         # SQLite is a local file: opening a connection is cheap, and the default
         # QueuePool (5 + 10 overflow) starves the API when slow work — AI
         # classification, Gmail fetches — holds sessions for tens of seconds.
@@ -120,6 +121,28 @@ def get_session_factory(settings: Settings | None = None) -> sessionmaker[Sessio
 def _migrate_columns(engine: Engine) -> None:
     """Safe additive migrations for SQLite columns."""
     with engine.begin() as conn:
+        cursor = conn.exec_driver_sql("PRAGMA table_info(accounts)")
+        account_cols = {row[1] for row in cursor.fetchall()}
+        if account_cols:
+            if "billing_cycle_start_day" not in account_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE accounts ADD COLUMN billing_cycle_start_day INTEGER"
+                )
+            if "billing_cycle_end_day" not in account_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE accounts ADD COLUMN billing_cycle_end_day INTEGER"
+                )
+            if "statement_release_day" not in account_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE accounts ADD COLUMN statement_release_day INTEGER"
+                )
+            if "payment_due_day" not in account_cols:
+                conn.exec_driver_sql("ALTER TABLE accounts ADD COLUMN payment_due_day INTEGER")
+            if "last_payment_date" not in account_cols:
+                conn.exec_driver_sql("ALTER TABLE accounts ADD COLUMN last_payment_date DATETIME")
+            if "cash_role" not in account_cols:
+                conn.exec_driver_sql("ALTER TABLE accounts ADD COLUMN cash_role VARCHAR(32)")
+
         cursor = conn.exec_driver_sql("PRAGMA table_info(credit_card_statements)")
         cols = {row[1] for row in cursor.fetchall()}
         if cols:

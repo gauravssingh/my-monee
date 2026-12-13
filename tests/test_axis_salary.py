@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from mymonee.parsers.axis import AxisBankParser, classify_axis_credit, extract_axis_channel_ref
 from mymonee.parsers.base import EmailContext
 from mymonee.parsers.bootstrap import bootstrap_parsers
 from mymonee.parsers.registry import registry
-
 
 SALARY_BODY = """
 Dear Customer,
@@ -66,7 +65,7 @@ def test_axis_parser_salary_credit() -> None:
         thread_id="t1",
         sender="alerts@axis.bank.in",
         subject="Credit transaction alert for Axis Bank A/c",
-        received_at=datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc),
+        received_at=datetime(2026, 5, 1, 10, 0, tzinfo=UTC),
         body_text=SALARY_BODY,
     )
     assert parser.can_parse(email) >= 0.9
@@ -91,7 +90,7 @@ def test_axis_parser_upi_credit_is_transfer() -> None:
         thread_id="t2",
         sender="alerts@axis.bank.in",
         subject="Credit transaction alert for Axis Bank A/c",
-        received_at=datetime(2026, 3, 12, 10, 0, tzinfo=timezone.utc),
+        received_at=datetime(2026, 3, 12, 10, 0, tzinfo=UTC),
         body_text=UPI_CREDIT_BODY,
     )
     parsed = parser.parse(email)
@@ -110,7 +109,7 @@ def test_axis_parser_upilite_leading_decimal() -> None:
         thread_id="t4",
         sender="alerts@axis.bank.in",
         subject="Credit transaction alert for Axis Bank A/c",
-        received_at=datetime(2026, 3, 12, tzinfo=timezone.utc),
+        received_at=datetime(2026, 3, 12, tzinfo=UTC),
         body_text=(
             "your A/c no. XX4821 has been credited with INR .52 on 12-03-2026 "
             "at 20:46:19 IST by UPILITE/DORMANT/12.03.2026."
@@ -130,13 +129,32 @@ def test_axis_parser_registered_before_generic() -> None:
         thread_id="t3",
         sender="alerts@axis.bank.in",
         subject="Credit transaction alert for Axis Bank A/c",
-        received_at=datetime(2026, 5, 1, tzinfo=timezone.utc),
+        received_at=datetime(2026, 5, 1, tzinfo=UTC),
         body_text=SALARY_BODY,
     )
     plugin, score = registry.choose(email)
     assert plugin is not None
     assert plugin.name == "axis_bank_alerts"
     assert score >= 0.9
+
+
+def test_axis_edge_reward_redemption_is_not_a_card_transaction() -> None:
+    from mymonee.parsers.generic import GenericHeuristicParser
+
+    email = EmailContext(
+        message_id="axis-edge-reward-1",
+        thread_id="te",
+        sender="EDGE REWARDS <edgerewards@axis.bank.in>",
+        subject="You have successfully redeemed your Axis eDGE Reward Points at TravelEdge !",
+        received_at=datetime(2026, 12, 5, tzinfo=UTC),
+        body_text=(
+            "You have successfully redeemed your EDGE Reward Points for Customer ID XXXXX1596 "
+            "at TravelEdge outlet. Source Transaction Reference No. 12345. "
+            "Your credit card terms apply."
+        ),
+    )
+    assert AxisBankParser().can_parse(email) == 0.0
+    assert GenericHeuristicParser().can_parse(email) == 0.0
 
 
 def test_axis_declined_card_alert_is_excluded() -> None:
@@ -146,7 +164,7 @@ def test_axis_declined_card_alert_is_excluded() -> None:
         thread_id="td",
         sender="Axis Bank Alerts <alerts@axis.bank.in>",
         subject="Transaction declined for Transaction alert on Axis Bank Credit Card no. XX7315",
-        received_at=datetime(2026, 8, 12, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 12, tzinfo=UTC),
         body_text=(
             "12-08-2026 Dear Jane Doe, Please note that transaction attempt for INR 399 "
             "on your Axis Bank Credit Card no. XX7315 has been declined due to security reasons."
@@ -156,7 +174,7 @@ def test_axis_declined_card_alert_is_excluded() -> None:
     parsed = parser.parse(email)
     assert len(parsed) == 1
     tx = parsed[0]
-    assert tx.amount == Decimal("399")
+    assert tx.amount == Decimal(399)
     assert tx.transaction_type == "not_a_transaction"
     assert tx.extra["excludes_from_spending"] is True
     assert tx.extra["needs_review"] is False
@@ -186,14 +204,14 @@ INR 1193000
         thread_id="t_cc_1",
         sender="Axis Bank Alerts <alerts@axis.bank.in>",
         subject="INR 1264 spent on credit card no. XX7315",
-        received_at=datetime(2026, 6, 13, 18, 8, 48, tzinfo=timezone.utc),
+        received_at=datetime(2026, 6, 13, 18, 8, 48, tzinfo=UTC),
         body_text=body_text,
     )
     assert parser.can_parse(email) >= 0.9
     parsed = parser.parse(email)
     assert len(parsed) == 1
     tx = parsed[0]
-    assert tx.amount == Decimal("1264")
+    assert tx.amount == Decimal(1264)
     assert tx.direction == "debit"
     assert tx.merchant_raw == "AMAZON PAY"
     assert tx.card == "7315"
@@ -221,7 +239,7 @@ UPI/P2M/800000000001/John Sample
         thread_id="t_upi_1",
         sender="Axis Bank Alerts <alerts@axis.bank.in>",
         subject="Debit Transaction Alert",
-        received_at=datetime(2026, 7, 27, 8, 0, 44, tzinfo=timezone.utc),
+        received_at=datetime(2026, 7, 27, 8, 0, 44, tzinfo=UTC),
         body_text=body_text,
     )
     assert parser.can_parse(email) >= 0.9
@@ -257,7 +275,7 @@ UPI/P2M/553480000001/Scapia
         thread_id="t_scapia_1",
         sender="Axis Bank Alerts <alerts@axis.bank.in>",
         subject="INR 99816.14 was debited from your A/c no. XX4821.",
-        received_at=datetime(2026, 8, 21, 12, 13, 0, tzinfo=timezone.utc),
+        received_at=datetime(2026, 8, 21, 12, 13, 0, tzinfo=UTC),
         body_text=body_text,
     )
     assert parser.can_parse(email) >= 0.9
@@ -283,7 +301,7 @@ We wish to inform you that your A/c no. XX4821 has been debited with INR 56943.5
         thread_id="t_cc_1",
         sender="Axis Bank Alerts <alerts@axis.bank.in>",
         subject="Debit transaction alert for Axis Bank A/c",
-        received_at=datetime(2026, 1, 11, 15, 18, 21, tzinfo=timezone.utc),
+        received_at=datetime(2026, 1, 11, 15, 18, 21, tzinfo=UTC),
         body_text=body_text,
     )
     assert parser.can_parse(email) >= 0.9

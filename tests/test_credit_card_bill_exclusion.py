@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import select
+
 from mymonee.config import AppConfig, DatabaseConfig, LoggingConfig, Settings
 from mymonee.db.models import Category, Subcategory, Transaction, new_id
 from mymonee.db.session import get_session_factory, init_db
@@ -31,7 +32,9 @@ def test_overview_excludes_credit_card_bills_and_includes_purchases(tmp_path: Pa
         food_cat = session.scalar(select(Category).where(Category.slug == "food"))
         groceries_sub = session.scalar(select(Subcategory).where(Subcategory.slug == "groceries"))
         transfers_cat = session.scalar(select(Category).where(Category.slug == "transfers"))
-        cc_sub = session.scalar(select(Subcategory).where(Subcategory.slug == "credit-card-payment"))
+        cc_sub = session.scalar(
+            select(Subcategory).where(Subcategory.slug == "credit-card-payment")
+        )
 
         # 1. Individual purchase on Credit Card: ₹2,000 BigBasket -> EXPENSE (included)
         session.add(
@@ -39,7 +42,7 @@ def test_overview_excludes_credit_card_bills_and_includes_purchases(tmp_path: Pa
                 id=new_id(),
                 source="test",
                 fingerprint="cc-purchase-1",
-                transaction_date=datetime(2026, 8, 10, 12, 0, tzinfo=timezone.utc),
+                transaction_date=datetime(2026, 8, 10, 12, 0, tzinfo=UTC),
                 amount=Decimal("2000.00"),
                 currency="INR",
                 direction="debit",
@@ -62,7 +65,7 @@ def test_overview_excludes_credit_card_bills_and_includes_purchases(tmp_path: Pa
                 id=new_id(),
                 source="test",
                 fingerprint="cc-purchase-2",
-                transaction_date=datetime(2026, 8, 12, 14, 0, tzinfo=timezone.utc),
+                transaction_date=datetime(2026, 8, 12, 14, 0, tzinfo=UTC),
                 amount=Decimal("3000.00"),
                 currency="INR",
                 direction="debit",
@@ -85,7 +88,7 @@ def test_overview_excludes_credit_card_bills_and_includes_purchases(tmp_path: Pa
                 id=new_id(),
                 source="test",
                 fingerprint="cc-bill-pay-bank",
-                transaction_date=datetime(2026, 8, 20, 10, 0, tzinfo=timezone.utc),
+                transaction_date=datetime(2026, 8, 20, 10, 0, tzinfo=UTC),
                 amount=Decimal("5000.00"),
                 currency="INR",
                 direction="debit",
@@ -107,7 +110,7 @@ def test_overview_excludes_credit_card_bills_and_includes_purchases(tmp_path: Pa
                 id=new_id(),
                 source="test",
                 fingerprint="cc-bill-pay-card",
-                transaction_date=datetime(2026, 8, 20, 10, 1, tzinfo=timezone.utc),
+                transaction_date=datetime(2026, 8, 20, 10, 1, tzinfo=UTC),
                 amount=Decimal("5000.00"),
                 currency="INR",
                 direction="credit",
@@ -129,7 +132,7 @@ def test_overview_excludes_credit_card_bills_and_includes_purchases(tmp_path: Pa
                 id=new_id(),
                 source="test",
                 fingerprint="cc-stmt-notice",
-                transaction_date=datetime(2026, 8, 1, 9, 0, tzinfo=timezone.utc),
+                transaction_date=datetime(2026, 8, 1, 9, 0, tzinfo=UTC),
                 amount=Decimal("5000.00"),
                 currency="INR",
                 direction="debit",

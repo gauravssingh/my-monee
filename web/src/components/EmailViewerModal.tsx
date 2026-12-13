@@ -78,7 +78,7 @@ export default function EmailViewerModal({
         <header className="modal-header" style={{ position: "sticky", top: 0, zIndex: 10, background: "var(--surface)", padding: "14px 18px 12px" }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <h2 id={titleId} style={{ fontSize: "1.1rem", fontWeight: 700, margin: 0, wordBreak: "break-word" }}>
+              <h2 id={titleId} style={{ margin: 0, wordBreak: "break-word" }}>
                 {message?.subject || (loading ? "Loading email…" : "Email")}
               </h2>
               {transactionId && (

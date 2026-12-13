@@ -291,6 +291,29 @@ def get_overview(
         for row in daily_data
     ]
 
+    prev_daily_data = session.execute(
+        select(
+            func.date(Transaction.transaction_date).label("date"),
+            func.coalesce(func.sum(Transaction.amount), 0).label("total"),
+            func.count(Transaction.id).label("count"),
+        )
+        .where(Transaction.transaction_date >= prev_start)
+        .where(Transaction.transaction_date <= prev_end)
+        .where(*_valid_spending_filters())
+        .group_by(func.date(Transaction.transaction_date))
+        .order_by("date")
+    ).all()
+    prev_daily_spending = [
+        {
+            "date": row.date.strftime("%Y-%m-%d")
+            if hasattr(row.date, "strftime")
+            else str(row.date),
+            "spent": _as_float(row.total),
+            "count": int(row.count),
+        }
+        for row in prev_daily_data
+    ]
+
     # Top Merchants
     merchant_name_expr = func.coalesce(
         Merchant.display_name,
@@ -450,6 +473,7 @@ def get_overview(
         },
         "category_breakdown": category_breakdown,
         "daily_spending": daily_spending,
+        "prev_daily_spending": prev_daily_spending,
         "top_merchants": top_merchants,
         "largest_transactions": largest_transactions,
         "account_breakdown": account_breakdown,

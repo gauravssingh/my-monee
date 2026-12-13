@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
-from typing import Sequence
+from collections.abc import Sequence
 
 from mymonee.statements.extractor import load_pdf_structure
 from mymonee.statements.parsers.axis_bank import AxisBankParser
 from mymonee.statements.parsers.axis_credit_card import AxisCreditCardParser
 from mymonee.statements.parsers.base import BaseStatementParser, ParsedStatementResult
+from mymonee.statements.parsers.icici_bank import IciciBankParser
 from mymonee.statements.parsers.scapia import ScapiaParser
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,7 @@ class StatementParserRegistry:
     def __init__(self, parsers: Sequence[BaseStatementParser] | None = None):
         if parsers is None:
             self._parsers: list[BaseStatementParser] = [
+                IciciBankParser(),
                 ScapiaParser(),
                 AxisBankParser(),
                 AxisCreditCardParser(),
@@ -51,13 +53,16 @@ class StatementParserRegistry:
             result.confidence = best_score
             return result
 
-        # Fallback / Generic parsing if no specific parser matched with high confidence
-        logger.warning("No specific parser matched with high confidence; using generic Scapia/Axis fallback")
-        if "axis" in doc_struct.full_text.lower():
-            if "opening balance" in doc_struct.full_text.lower() or "money quotient" in doc_struct.full_text.lower():
+        # Explicit issuer fallback when no parser scored >= 0.4
+        text_lower = doc_struct.full_text.lower()
+        issuer_upper = (expected_issuer or "").upper()
+        logger.warning("No specific parser scored >= 0.4; checking explicit institution fallback")
+        if issuer_upper == "ICICI" or "icicibank" in text_lower or "icici bank" in text_lower:
+            return IciciBankParser().parse(doc_struct)
+        if issuer_upper == "AXIS" or "axis bank" in text_lower:
+            if "opening balance" in text_lower or "money quotient" in text_lower:
                 return AxisBankParser().parse(doc_struct)
             return AxisCreditCardParser().parse(doc_struct)
-
         return ScapiaParser().parse(doc_struct)
 
 

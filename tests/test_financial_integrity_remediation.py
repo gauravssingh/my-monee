@@ -11,7 +11,7 @@ Covers:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -54,7 +54,7 @@ class MockFlakyMessageSource(MessageSource):
     def __init__(self, message_ids: list[str]) -> None:
         self._message_ids = message_ids
 
-    def list_message_ids(self, query: str, max_results: int = 500) -> list[str]:  # noqa: ARG002
+    def list_message_ids(self, query: str, max_results: int = 500) -> list[str]:
         return list(self._message_ids)
 
     def get_message(self, message_id: str) -> GmailMessage:
@@ -67,7 +67,7 @@ class MockFlakyMessageSource(MessageSource):
             sender="alerts@axis.bank.in",
             subject=f"Transaction alert for Axis Bank A/c {message_id}",
             snippet=f"Your A/c was debited with INR 500.00 for {message_id}",
-            received_at=datetime(2026, 8, 20, 10, 0, tzinfo=timezone.utc),
+            received_at=datetime(2026, 8, 20, 10, 0, tzinfo=UTC),
             internal_date_ms=1787220000000,
             headers={
                 "from": "alerts@axis.bank.in",
@@ -81,7 +81,7 @@ class MockFlakyMessageSource(MessageSource):
     def get_profile_history_id(self) -> str | None:
         return "12345"
 
-    def get_attachment(self, message_id: str, attachment_id: str) -> bytes:  # noqa: ARG002
+    def get_attachment(self, message_id: str, attachment_id: str) -> bytes:
         return b""
 
 
@@ -121,7 +121,9 @@ def test_ingestion_partial_failure_isolation(tmp_path: Path) -> None:
         assert float(tx3.amount) == 500.00
 
         # Verify message 2 has NO transaction
-        tx2 = session.scalar(select(Transaction).where(Transaction.source_email_id == "msg-2-fails"))
+        tx2 = session.scalar(
+            select(Transaction).where(Transaction.source_email_id == "msg-2-fails")
+        )
         assert tx2 is None
 
         # Verify outer IngestionRun record was NOT rolled back
@@ -153,7 +155,7 @@ def test_unclassified_transaction_classification_creates_posting(tmp_path: Path)
         event = FinancialEvent(
             id=new_id(),
             event_type="purchase",
-            event_date=datetime(2026, 8, 10, tzinfo=timezone.utc),
+            event_date=datetime(2026, 8, 10, tzinfo=UTC),
             source="test",
             description="Supermarket debit",
         )
@@ -174,7 +176,7 @@ def test_unclassified_transaction_classification_creates_posting(tmp_path: Path)
             id=new_id(),
             financial_event_id=event.id,
             source="test",
-            transaction_date=datetime(2026, 8, 10, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 10, tzinfo=UTC),
             amount=Decimal("1250.00"),
             currency="INR",
             direction="debit",
@@ -192,7 +194,7 @@ def test_unclassified_transaction_classification_creates_posting(tmp_path: Path)
         balanced, debits, credits = verify_event_double_entry(session, event.id)
         assert balanced is False
         assert debits == Decimal("1250.00")
-        assert credits == Decimal("0")
+        assert credits == Decimal(0)
 
         # Fetch seeded Food category
         food = session.scalar(select(Category).where(Category.slug == "food"))
@@ -225,7 +227,9 @@ def test_reclassification_updates_existing_posting_in_place(tmp_path: Path) -> N
     session_factory = get_session_factory()
 
     with session_factory() as session:
-        acc = Account(id=new_id(), name="Bank", account_type="BANK", is_asset=True, is_liability=False)
+        acc = Account(
+            id=new_id(), name="Bank", account_type="BANK", is_asset=True, is_liability=False
+        )
         shopping = session.scalar(select(Category).where(Category.slug == "shopping"))
         food = session.scalar(select(Category).where(Category.slug == "food"))
         assert shopping is not None
@@ -237,7 +241,7 @@ def test_reclassification_updates_existing_posting_in_place(tmp_path: Path) -> N
         event = FinancialEvent(
             id=new_id(),
             event_type="purchase",
-            event_date=datetime(2026, 8, 12, tzinfo=timezone.utc),
+            event_date=datetime(2026, 8, 12, tzinfo=UTC),
             source="test",
         )
         session.add(event)
@@ -269,7 +273,7 @@ def test_reclassification_updates_existing_posting_in_place(tmp_path: Path) -> N
             id=new_id(),
             financial_event_id=event.id,
             source="test",
-            transaction_date=datetime(2026, 8, 12, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 12, tzinfo=UTC),
             amount=Decimal("800.00"),
             currency="INR",
             direction="debit",
@@ -288,7 +292,7 @@ def test_reclassification_updates_existing_posting_in_place(tmp_path: Path) -> N
         # Must still be exactly 2 postings (no duplicate/stale posting!)
         assert len(postings) == 2
 
-        cat_posting = [p for p in postings if p.category_id is not None][0]
+        cat_posting = next(p for p in postings if p.category_id is not None)
         assert cat_posting.category_id == food.id
         assert float(cat_posting.amount) == 800.00
 
@@ -305,7 +309,9 @@ def test_bulk_classification_syncs_postings(tmp_path: Path) -> None:
     session_factory = get_session_factory()
 
     with session_factory() as session:
-        acc = Account(id=new_id(), name="Bank", account_type="BANK", is_asset=True, is_liability=False)
+        acc = Account(
+            id=new_id(), name="Bank", account_type="BANK", is_asset=True, is_liability=False
+        )
         travel = session.scalar(select(Category).where(Category.slug == "travel"))
         assert travel is not None
         session.add(acc)
@@ -317,7 +323,7 @@ def test_bulk_classification_syncs_postings(tmp_path: Path) -> None:
             event = FinancialEvent(
                 id=new_id(),
                 event_type="purchase",
-                event_date=datetime(2026, 8, 15, tzinfo=timezone.utc),
+                event_date=datetime(2026, 8, 15, tzinfo=UTC),
                 source="test",
             )
             session.add(event)
@@ -335,7 +341,7 @@ def test_bulk_classification_syncs_postings(tmp_path: Path) -> None:
                 id=new_id(),
                 financial_event_id=event.id,
                 source="test",
-                transaction_date=datetime(2026, 8, 15, tzinfo=timezone.utc),
+                transaction_date=datetime(2026, 8, 15, tzinfo=UTC),
                 amount=Decimal(str((i + 1) * 200)),
                 currency="INR",
                 direction="debit",
@@ -349,7 +355,9 @@ def test_bulk_classification_syncs_postings(tmp_path: Path) -> None:
         session.commit()
 
         # Bulk classify
-        classify_transactions_bulk(session, transaction_ids=tx_ids, category_id=travel.id, create_rule=False)
+        classify_transactions_bulk(
+            session, transaction_ids=tx_ids, category_id=travel.id, create_rule=False
+        )
         session.commit()
 
         # All events must now have balanced double-entry postings
@@ -376,7 +384,7 @@ def test_reconciliation_uses_canonical_enums(tmp_path: Path) -> None:
             direction="debit",
             merchant_raw="AMAZON RETAIL",
             merchant_normalized="Amazon",
-            transaction_date=datetime(2026, 8, 1, 10, 0, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 1, 10, 0, tzinfo=UTC),
             needs_review=False,
         )
         ref = Transaction(
@@ -388,7 +396,7 @@ def test_reconciliation_uses_canonical_enums(tmp_path: Path) -> None:
             merchant_raw="AMAZON REFUND",
             merchant_normalized="Amazon",
             description="Refund from Amazon",
-            transaction_date=datetime(2026, 8, 3, 10, 0, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 3, 10, 0, tzinfo=UTC),
             needs_review=True,
         )
         session.add_all([orig, ref])
@@ -409,7 +417,7 @@ def test_reconciliation_uses_canonical_enums(tmp_path: Path) -> None:
             currency="INR",
             direction="debit",
             description="Credit card payment to Scapia",
-            transaction_date=datetime(2026, 8, 5, 10, 0, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 5, 10, 0, tzinfo=UTC),
             needs_review=True,
         )
         cc_credit = Transaction(
@@ -419,7 +427,7 @@ def test_reconciliation_uses_canonical_enums(tmp_path: Path) -> None:
             currency="INR",
             direction="credit",
             description="Payment received for Scapia card",
-            transaction_date=datetime(2026, 8, 6, 12, 0, tzinfo=timezone.utc),
+            transaction_date=datetime(2026, 8, 6, 12, 0, tzinfo=UTC),
             needs_review=True,
         )
         session.add_all([bank_debit, cc_credit])

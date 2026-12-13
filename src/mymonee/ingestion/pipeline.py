@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -35,8 +36,13 @@ from mymonee.merchants.normalize import normalize_merchant
 from mymonee.parsers.base import EmailContext, ParsedTransaction
 from mymonee.parsers.bootstrap import bootstrap_parsers
 from mymonee.parsers.registry import registry
+from mymonee.services.ledger import sync_transaction_postings
 
 logger = logging.getLogger(__name__)
+
+# Coordinates in-process Gmail sync runs (manual /api/gmail/sync and BackgroundScheduler)
+# so two overlapping pipelines cannot fetch and insert the same batch concurrently.
+gmail_sync_lock = threading.Lock()
 
 _RATE_LIMIT_STATUS_CODES = frozenset({403, 429})
 _RATE_LIMIT_TOKENS = ("quota", "rate limit", "ratelimitexceeded", "userrate")
@@ -246,7 +252,7 @@ def _resolve_merchant_entity_id(session: Session, raw: str | None, norm: str | N
                     )
                     session.add(alias)
                     session.flush()
-            except Exception:  # noqa: BLE001, S110
+            except Exception:
                 pass
 
     return merchant.id
@@ -313,65 +319,127 @@ def _apply_parsed_fields(
     tx.updated_at = utcnow()
 
 
+def _match_account_by_number(all_accounts: list[Account], account_ref: str) -> Account | None:
+    """Match a masked account reference (e.g. ****4821) to a bank account, then any account."""
+    raw_digits = "".join(re.findall(r"\d+", account_ref))
+    acc_clean = account_ref.replace("*", "").replace("X", "").strip()
+    last4 = raw_digits[-4:] if len(raw_digits) >= 4 else acc_clean
+    if not last4:
+        return None
+    for acc in sorted(
+        all_accounts,
+        key=lambda a: (a.status == "closed", a.account_type != "BANK", a.name),
+    ):
+        if acc.account_number_masked:
+            masked_digits = "".join(re.findall(r"\d+", acc.account_number_masked))
+            if masked_digits and masked_digits.endswith(last4):
+                return acc
+        if acc.card_last4 and acc.card_last4.strip() == last4:
+            return acc
+    return None
+
+
 def _get_or_create_account(session: Session, parsed: ParsedTransaction) -> Account:
     """Resolve an existing Account by card_last4, account_number_masked, UPI identifier, or name,
     creating one only as a fallback."""
     all_accounts = session.query(Account).all()
 
+    # A bank credit-card payment alert names both the debited bank account and the card.
+    # The bank account owns the debit; the card is only the counterparty.
+    extra = parsed.extra or {}
+    is_cc_payment = parsed.transaction_type == "transfer" and (
+        extra.get("subcategory_slug") == "credit-card-payment"
+        or "credit card payment" in (parsed.merchant_raw or "").lower()
+    )
+    if is_cc_payment and parsed.account and parsed.card:
+        matched_account = _match_account_by_number(all_accounts, parsed.account)
+        if matched_account is not None:
+            return matched_account
+
     # 1. Match by card last 4 digits (e.g. 7315, 5287, 6402)
     if parsed.card:
         card_clean = parsed.card.strip()
-        # Prefer credit card accounts first when matching card numbers
-        for acc in sorted(all_accounts, key=lambda a: (a.account_type != "CREDIT_CARD", a.name)):
+        # Prefer active accounts and credit card accounts first when matching card numbers
+        for acc in sorted(
+            all_accounts,
+            key=lambda a: (a.status == "closed", a.account_type != "CREDIT_CARD", a.name),
+        ):
             if acc.card_last4 and acc.card_last4.strip() == card_clean:
                 return acc
-            if acc.account_number_masked:
+            if (
+                not parsed.account
+                and acc.account_type == "CREDIT_CARD"
+                and acc.account_number_masked
+            ):
                 masked_digits = "".join(re.findall(r"\d+", acc.account_number_masked))
                 if masked_digits and masked_digits.endswith(card_clean):
                     return acc
 
     # 2. Match by account number or masked account (e.g. ****4821, 804821, 4821)
     if parsed.account:
-        raw_digits = "".join(re.findall(r"\d+", parsed.account))
-        acc_clean = parsed.account.replace("*", "").replace("X", "").strip()
-        last4 = raw_digits[-4:] if len(raw_digits) >= 4 else acc_clean
-        if last4:
-            # When matching an account number without card, prefer BANK accounts over CREDIT_CARD
-            for acc in sorted(all_accounts, key=lambda a: (a.account_type != "BANK", a.name)):
-                if acc.account_number_masked:
-                    masked_digits = "".join(re.findall(r"\d+", acc.account_number_masked))
-                    if masked_digits and masked_digits.endswith(last4):
-                        return acc
-                if acc.card_last4 and acc.card_last4.strip() == last4:
-                    return acc
+        matched_account = _match_account_by_number(all_accounts, parsed.account)
+        if matched_account is not None:
+            return matched_account
 
     # 3. Match by UPI ID
     if parsed.upi_id:
         upi_clean = parsed.upi_id.lower().strip()
         for acc in all_accounts:
+            if acc.status == "closed":
+                continue
             if acc.upi_identifier_masked and acc.upi_identifier_masked.lower() in upi_clean:
                 return acc
 
-    # 4. Fallback matching by name
+    # 3b. Apple UPI receipts sometimes omit the VPA handle ("UPI ₹195.00"); route to the sole
+    #     operating bank account when explicitly configured rather than Unassigned Online.
+    if (
+        parsed.payment_method == "upi"
+        and not parsed.account
+        and not parsed.card
+        and str((parsed.extra or {}).get("parser") or "") == "apple_receipt"
+    ):
+        operating_banks = [
+            acc
+            for acc in all_accounts
+            if acc.status != "closed"
+            and acc.account_type.upper() == "BANK"
+            and getattr(acc, "cash_role", None) == "operating"
+        ]
+        if len(operating_banks) == 1:
+            return operating_banks[0]
+
+    # 4. Fallback matching by name — never auto-create BANK accounts from UPI IDs or payment_method,
+    #    and never classify unmatched electronic/email notifications as Cash.
+    desc_lower = (parsed.description or "").lower()
+    if parsed.account and ("wallet" in desc_lower or "fastag" in desc_lower):
+        for acc in all_accounts:
+            if acc.status != "closed" and acc.account_type.upper() == "WALLET":
+                return acc
+
     if parsed.account:
         name = f"{parsed.account} Account"
         acc_type = "BANK"
         is_liability = False
     elif parsed.card:
-        name = f"Credit Card {parsed.card}"
+        parser_name = str((parsed.extra or {}).get("parser") or "").lower()
+        if "axis" in parser_name:
+            if parsed.card == "8104":
+                name = "Axis Bank Magnus Credit Card"
+            elif parsed.card == "7315":
+                name = "Axis Bank Rewards Credit Card"
+            else:
+                name = f"Axis Bank Credit Card {parsed.card}"
+        else:
+            name = f"Credit Card {parsed.card}"
         acc_type = "CREDIT_CARD"
         is_liability = True
-    elif parsed.upi_id:
-        name = f"UPI {parsed.upi_id.split('@')[-1] if '@' in parsed.upi_id else parsed.upi_id}"
-        acc_type = "BANK"
-        is_liability = False
-    elif parsed.payment_method:
-        name = f"{parsed.payment_method} Account"
-        acc_type = "BANK"
-        is_liability = False
-    else:
+    elif parsed.payment_method == "cash" or parsed.transaction_type == "cash_withdrawal":
         name = "Default Cash Account"
         acc_type = "CASH"
+        is_liability = False
+    else:
+        name = "Unassigned Online Account"
+        acc_type = "OTHER"
         is_liability = False
 
     for acc in all_accounts:
@@ -393,11 +461,21 @@ def _get_or_create_account(session: Session, parsed: ParsedTransaction) -> Accou
         is_liability=is_liability,
         card_last4=parsed.card if parsed.card else None,
         account_number_masked=parsed.account if parsed.account else None,
-        upi_identifier_masked=parsed.upi_id if parsed.upi_id else None,
+        upi_identifier_masked=None,
     )
     session.add(acc)
     session.flush()
     return acc
+
+
+def _format_account_label(acc: Account) -> str:
+    if acc.card_last4:
+        return f"{acc.name} (XX{acc.card_last4})"
+    if acc.account_number_masked:
+        num = acc.account_number_masked
+        num_str = f"XX{num}" if not num.startswith("XX") else num
+        return f"{acc.name} ({num_str})"
+    return acc.name
 
 
 def _persist_parsed(
@@ -438,7 +516,31 @@ def _persist_parsed(
             existing.source_thread_id = message.thread_id
             existing.raw_email_reference = message.id
             _apply_parsed_fields(existing, parsed, source=source, session=session)
+            acc = _get_or_create_account(session, parsed)
+            if acc:
+                existing.account = _format_account_label(acc)
+                if existing.financial_event_id:
+                    event = session.get(FinancialEvent, existing.financial_event_id)
+                    if event is not None:
+                        event.event_type = "purchase" if parsed.direction == "debit" else "deposit"
+                        event.event_date = parsed.transaction_date
+                        event.source = source
+                        event.description = (
+                            parsed.description or parsed.merchant_raw or event.description
+                        )
+                    acc_posting = session.scalar(
+                        select(Posting).where(
+                            Posting.event_id == existing.financial_event_id,
+                            Posting.account_id.is_not(None),
+                        )
+                    )
+                    if acc_posting is not None:
+                        acc_posting.account_id = acc.id
+                        acc_posting.posting_type = (
+                            "asset_decrease" if parsed.direction == "debit" else "asset_increase"
+                        )
             apply_parsed_enrichment(session, existing, parsed)
+            sync_transaction_postings(session, existing)
         else:
             existing.updated_at = utcnow()
         return
@@ -455,14 +557,7 @@ def _persist_parsed(
     # Ledger integration
     acc = _get_or_create_account(session, parsed)
     if acc:
-        if acc.card_last4:
-            tx.account = f"{acc.name} (XX{acc.card_last4})"
-        elif acc.account_number_masked:
-            num = acc.account_number_masked
-            num_str = f"XX{num}" if not num.startswith("XX") else num
-            tx.account = f"{acc.name} ({num_str})"
-        else:
-            tx.account = acc.name
+        tx.account = _format_account_label(acc)
 
     event = FinancialEvent(
         event_type="purchase" if parsed.direction == "debit" else "deposit",
@@ -558,7 +653,7 @@ def run_ingestion_pipeline(
     try:
         if source is None:
             source = GmailApiSource(settings)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Gmail client initialization failed: %s", exc)
         result.auth_errors = 1
         result.status = IngestionRunStatus.FAILED
@@ -580,18 +675,23 @@ def run_ingestion_pipeline(
     )
     logger.info("Gmail discovery query: '%s'", query)
     _log_event(session, run.id, event_type="query", message=f"Gmail query: {query}")
+    # Release the SQLite write lock before blocking on Gmail list/fetch calls.
+    run_id = run.id
+    session.commit()
 
     try:
         message_ids = source.list_message_ids(query, max_results=max_messages)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Failed to query Gmail messages: %s", exc)
         result.status = IngestionRunStatus.FAILED
         result.error_summary = f"list failed: {exc}"
+        run = session.get(IngestionRun, run_id)
+        assert run is not None
         run.status = result.status
         run.error_summary = result.error_summary
         run.finished_at = utcnow()
-        _log_event(session, run.id, event_type="list_error", message=str(exc), level="error")
-        session.flush()
+        _log_event(session, run_id, event_type="list_error", message=str(exc), level="error")
+        session.commit()
         return result
 
     result.emails_discovered = len(message_ids)
@@ -600,28 +700,32 @@ def run_ingestion_pipeline(
 
     for message_id in message_ids:
         try:
-            with session.begin_nested():
-                existing = session.get(Email, message_id)
-                if (
-                    existing
-                    and existing.parse_status in {EmailParseStatus.PARSED, EmailParseStatus.SKIPPED}
-                    and not force_reparse
-                ):
-                    result.emails_skipped += 1
-                    if existing.parse_status == EmailParseStatus.PARSED:
-                        tx_count = (
-                            session.scalar(
-                                select(func.count())
-                                .select_from(Transaction)
-                                .where(Transaction.source_email_id == existing.id)
-                            )
-                            or 1
+            # Check already-processed emails and fetch from Gmail BEFORE opening a write lock.
+            existing = session.get(Email, message_id)
+            if (
+                existing
+                and existing.parse_status in {EmailParseStatus.PARSED, EmailParseStatus.SKIPPED}
+                and not force_reparse
+            ):
+                result.emails_skipped += 1
+                if existing.parse_status == EmailParseStatus.PARSED:
+                    tx_count = (
+                        session.scalar(
+                            select(func.count())
+                            .select_from(Transaction)
+                            .where(Transaction.source_email_id == existing.id)
                         )
-                        result.transactions_duplicated += tx_count
-                    logger.debug("Skipped already processed message %s", message_id)
-                    continue
+                        or 1
+                    )
+                    result.transactions_duplicated += tx_count
+                session.rollback()
+                logger.debug("Skipped already processed message %s", message_id)
+                continue
 
-                message = source.get_message(message_id)
+            session.rollback()
+            message = source.get_message(message_id)
+
+            with session.begin_nested():
                 if message.internal_date_ms is not None:
                     newest_internal = max(newest_internal or 0, message.internal_date_ms)
 
@@ -641,111 +745,111 @@ def run_ingestion_pipeline(
                     logger.debug(
                         "Message %s skipped: not a financial candidate (%s)", message_id, reason
                     )
-                    continue
-
-                ctx = _to_email_context(message)
-                plugin, score = registry.choose(ctx)
-                if plugin is None:
-                    _upsert_email(
-                        session,
-                        message,
-                        provider_hint=provider,
-                        parse_status=EmailParseStatus.SKIPPED,
-                        parse_error="no_parser",
-                    )
-                    result.emails_processed += 1
-                    result.transactions_rejected += 1
-                    logger.warning(
-                        "No parser matched message %s (provider: %s, score: %.2f)",
-                        message_id,
-                        provider,
-                        provider_score,
-                    )
-                    _log_event(
-                        session,
-                        run.id,
-                        event_type="no_parser",
-                        message=f"No parser for message {message_id}",
-                        email_id=message_id,
-                        level="warning",
-                        extra={"provider": provider, "provider_score": provider_score},
-                    )
-                    continue
-
-                try:
-                    parsed_list = plugin.parse(ctx)
-                except Exception as exc:  # noqa: BLE001
-                    result.parsing_errors += 1
-                    _upsert_email(
-                        session,
-                        message,
-                        provider_hint=provider,
-                        parse_status=EmailParseStatus.ERROR,
-                        parse_error=str(exc),
-                    )
-                    result.emails_processed += 1
-                    logger.warning(
-                        "Parse error on message %s via %s: %s", message_id, plugin.name, exc
-                    )
-                    _log_event(
-                        session,
-                        run.id,
-                        event_type="parse_error",
-                        message=str(exc),
-                        email_id=message_id,
-                        level="error",
-                    )
-                    continue
-
-                if not parsed_list:
-                    _upsert_email(
-                        session,
-                        message,
-                        provider_hint=provider,
-                        parse_status=EmailParseStatus.SKIPPED,
-                        parse_error="parser_empty",
-                    )
-                    result.emails_processed += 1
-                    result.transactions_rejected += 1
-                    logger.debug(
-                        "Parser %s returned 0 transactions for message %s", plugin.name, message_id
-                    )
-                    continue
-
-                _upsert_email(
-                    session,
-                    message,
-                    provider_hint=provider,
-                    parse_status=EmailParseStatus.PARSED,
-                )
-                for parsed in parsed_list:
-                    _persist_parsed(
-                        session,
-                        message=message,
-                        parsed=parsed,
-                        provider_hint=provider,
-                        result=result,
-                        force_update=force_reparse,
-                    )
-                result.emails_processed += 1
-                logger.debug(
-                    "Parsed message %s into %d tx via %s (score=%.2f)",
-                    message_id,
-                    len(parsed_list),
-                    plugin.name,
-                    score,
-                )
-                _log_event(
-                    session,
-                    run.id,
-                    event_type="parsed",
-                    message=f"Parsed {len(parsed_list)} tx via {plugin.name} (score={score:.2f})",
-                    email_id=message_id,
-                    extra={"parser": plugin.name, "provider": provider},
-                )
+                else:
+                    ctx = _to_email_context(message)
+                    plugin, score = registry.choose(ctx)
+                    if plugin is None:
+                        _upsert_email(
+                            session,
+                            message,
+                            provider_hint=provider,
+                            parse_status=EmailParseStatus.SKIPPED,
+                            parse_error="no_parser",
+                        )
+                        result.emails_processed += 1
+                        result.transactions_rejected += 1
+                        logger.warning(
+                            "No parser matched message %s (provider: %s, score: %.2f)",
+                            message_id,
+                            provider,
+                            provider_score,
+                        )
+                        _log_event(
+                            session,
+                            run_id,
+                            event_type="no_parser",
+                            message=f"No parser for message {message_id}",
+                            email_id=message_id,
+                            level="warning",
+                            extra={"provider": provider, "provider_score": provider_score},
+                        )
+                    else:
+                        try:
+                            parsed_list = plugin.parse(ctx)
+                        except Exception as exc:
+                            result.parsing_errors += 1
+                            _upsert_email(
+                                session,
+                                message,
+                                provider_hint=provider,
+                                parse_status=EmailParseStatus.ERROR,
+                                parse_error=str(exc),
+                            )
+                            result.emails_processed += 1
+                            logger.warning(
+                                "Parse error on message %s via %s: %s", message_id, plugin.name, exc
+                            )
+                            _log_event(
+                                session,
+                                run_id,
+                                event_type="parse_error",
+                                message=str(exc),
+                                email_id=message_id,
+                                level="error",
+                            )
+                        else:
+                            if not parsed_list:
+                                _upsert_email(
+                                    session,
+                                    message,
+                                    provider_hint=provider,
+                                    parse_status=EmailParseStatus.SKIPPED,
+                                    parse_error="parser_empty",
+                                )
+                                result.emails_processed += 1
+                                result.transactions_rejected += 1
+                                logger.debug(
+                                    "Parser %s returned 0 transactions for message %s",
+                                    plugin.name,
+                                    message_id,
+                                )
+                            else:
+                                _upsert_email(
+                                    session,
+                                    message,
+                                    provider_hint=provider,
+                                    parse_status=EmailParseStatus.PARSED,
+                                )
+                                for parsed in parsed_list:
+                                    _persist_parsed(
+                                        session,
+                                        message=message,
+                                        parsed=parsed,
+                                        provider_hint=provider,
+                                        result=result,
+                                        force_update=force_reparse,
+                                    )
+                                result.emails_processed += 1
+                                logger.debug(
+                                    "Parsed message %s into %d tx via %s (score=%.2f)",
+                                    message_id,
+                                    len(parsed_list),
+                                    plugin.name,
+                                    score,
+                                )
+                                _log_event(
+                                    session,
+                                    run_id,
+                                    event_type="parsed",
+                                    message=f"Parsed {len(parsed_list)} tx via {plugin.name} (score={score:.2f})",
+                                    email_id=message_id,
+                                    extra={"parser": plugin.name, "provider": provider},
+                                )
+            # Commit per message so SQLite write locks are released immediately.
+            session.commit()
         except Exception as exc:
             # session.begin_nested() has rolled back only this message's savepoint.
-            # Outer session and previously flushed messages remain intact.
+            # Commit / release lock cleanly after recording the error event.
             if _is_rate_limit_error(exc):
                 # Throttling is not a parser bug: count it separately, skip the
                 # traceback spam, and keep the message for the next sync.
@@ -761,16 +865,24 @@ def run_ingestion_pipeline(
             try:
                 _log_event(
                     session,
-                    run.id,
+                    run_id,
                     event_type=event_type,
                     message=str(exc),
                     email_id=message_id,
                     level=level,
                 )
-                session.flush()
+                session.commit()
             except Exception:
+                session.rollback()
                 logger.debug("Could not record message_error log event", exc_info=True)
             continue
+
+    # Fetch profile history_id BEFORE opening the final SQLite write transaction.
+    history_id: str | None = None
+    try:
+        history_id = source.get_profile_history_id()
+    except Exception:
+        logger.debug("Could not fetch Gmail historyId", exc_info=True)
 
     # Advance the watermark only when every discovered message was fetched. A throttled
     # fetch leaves a message behind whose timestamp is unknown, and discovery only replays
@@ -786,12 +898,8 @@ def run_ingestion_pipeline(
     elif newest_internal is not None:
         _set_sync(session, "gmail.last_internal_date_ms", str(newest_internal))
     _set_sync(session, "gmail.last_sync_at", utcnow().isoformat())
-    try:
-        history_id = source.get_profile_history_id()
-        if history_id:
-            _set_sync(session, "gmail.history_id", history_id)
-    except Exception:
-        logger.debug("Could not fetch Gmail historyId", exc_info=True)
+    if history_id:
+        _set_sync(session, "gmail.history_id", history_id)
 
     failed_messages = result.parsing_errors + result.rate_limited
     if failed_messages and result.transactions_extracted:
@@ -801,6 +909,20 @@ def run_ingestion_pipeline(
     else:
         result.status = IngestionRunStatus.SUCCESS
 
+    if result.transactions_extracted:
+        try:
+            from mymonee.services.credit_cards import (
+                reconcile_credit_card_payments,
+                sync_credit_card_core_records,
+            )
+
+            cc_recon = reconcile_credit_card_payments(session, apply_classification=True)
+            sync_credit_card_core_records(session, recon=cc_recon)
+        except Exception:
+            logger.debug("Credit card reconciliation and metadata sync skipped", exc_info=True)
+
+    run = session.get(IngestionRun, run_id)
+    assert run is not None
     run.status = result.status
     run.finished_at = utcnow()
     run.emails_discovered = result.emails_discovered
@@ -816,7 +938,7 @@ def run_ingestion_pipeline(
         "emails_skipped": result.emails_skipped,
         "rate_limited": result.rate_limited,
     }
-    session.flush()
+    session.commit()
 
     logger.info(
         "Ingestion pipeline completed [%s]: discovered=%d processed=%d extracted=%d skipped=%d duplicated=%d parse_errors=%d rate_limited=%d auth_errors=%d",

@@ -110,12 +110,23 @@ class LoggingConfig(BaseModel):
 
 
 class SchedulerConfig(BaseModel):
-    enabled: bool = False
+    enabled: bool = True
     interval_minutes: int = 15
+
+
+class BackupConfig(BaseModel):
+    """Consistent rolling SQLite snapshot configuration for external backups (e.g. Restic)."""
+
+    rolling_snapshot_enabled: bool = True
+    rolling_snapshot_filename: str = "latest.db"
+    rolling_snapshot_interval_minutes: int = Field(default=360, ge=5)
+    max_manual_snapshots: int = Field(default=5, ge=1)
 
 
 class GmailConfig(BaseModel):
     enabled: bool = True
+    auto_sync_enabled: bool = True
+    auto_sync_interval_minutes: int = Field(default=60, ge=1)
     credentials_file: Path | None = None
     scopes: list[str] = Field(
         default_factory=lambda: ["https://www.googleapis.com/auth/gmail.readonly"]
@@ -123,6 +134,9 @@ class GmailConfig(BaseModel):
     sync_after_date: str | None = "2026/01/01"  # Gmail after:YYYY/MM/DD
     initial_lookback_days: int = 90
     max_messages_per_sync: int = 2000
+    # Regex patterns for recipient addresses that always indicate a forwarded/alias
+    # copy of an alert, never the primary mailbox. Configure in config.local.yaml.
+    excluded_recipients: list[str] = Field(default_factory=list)
 
 
 class AIConfig(BaseModel):
@@ -232,6 +246,7 @@ class Settings(BaseSettings):
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
+    backup: BackupConfig = Field(default_factory=BackupConfig)
     gmail: GmailConfig = Field(default_factory=GmailConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)

@@ -91,7 +91,7 @@ export default function ClassificationRulesSettings() {
           <div style={{ fontSize: "0.78rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
             Auto-Classifications
           </div>
-          <div style={{ fontSize: "1.6rem", fontWeight: 700, marginTop: 4, color: "var(--primary)" }}>{totalHits}</div>
+          <div style={{ fontSize: "1.6rem", fontWeight: 700, marginTop: 4, color: "var(--accent)", fontVariantNumeric: "tabular-nums" }}>{totalHits}</div>
         </div>
       </div>
 
@@ -129,8 +129,8 @@ export default function ClassificationRulesSettings() {
             {search ? "No classification rules matching your search." : "No classification rules recorded yet. Categorizing transactions in Needs Review will automatically establish rules."}
           </div>
         ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.88rem", textAlign: "left" }}>
+          <div className="table-scroll-container table-scroll-compact">
+            <table style={{ width: "100%", fontSize: "0.88rem", textAlign: "left" }}>
               <thead>
                 <tr style={{ background: "var(--surface-muted)", borderBottom: "1px solid var(--line)", color: "var(--ink-muted)", fontSize: "0.78rem", textTransform: "uppercase" }}>
                   <th style={{ padding: "12px 16px" }}>Merchant Match</th>

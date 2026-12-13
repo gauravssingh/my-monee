@@ -14,7 +14,9 @@ from mymonee.services.backup import (
     delete_backup,
     export_full_json_bundle,
     get_db_health,
+    get_rolling_snapshot_status,
     list_backups,
+    refresh_rolling_snapshot,
     restore_backup,
     vacuum_and_optimize,
 )
@@ -87,7 +89,9 @@ def test_restore_backup(test_settings: Settings, db_session: Session):
     # Re-query db with fresh session factory to verify data restored
     SessionFactory = get_session_factory()
     with SessionFactory() as verify_session:
-        tx_check = verify_session.query(Transaction).filter_by(merchant_raw="Backup Test Merchant").first()
+        tx_check = (
+            verify_session.query(Transaction).filter_by(merchant_raw="Backup Test Merchant").first()
+        )
         assert tx_check is not None
         assert float(tx_check.amount) == 500.0
 
@@ -142,3 +146,62 @@ def test_backup_api_endpoints(test_settings: Settings):
     assert resp.status_code == 200
     export_data = resp.json()
     assert export_data["version"] == "1.0"
+
+
+def test_rolling_snapshot_service_api_and_scheduler(test_settings: Settings, db_session: Session):
+    import asyncio
+    from unittest.mock import patch
+
+    from mymonee.scheduler.worker import BackgroundScheduler
+
+    # Initially absent
+    initial = get_rolling_snapshot_status(test_settings)
+    assert initial["enabled"] is True
+    assert initial["filename"] == "latest.db"
+    assert initial["exists"] is False
+
+    # Refresh rolling snapshot atomically
+    meta = refresh_rolling_snapshot(test_settings)
+    assert meta["filename"] == "latest.db"
+    assert meta["integrity_verified"] is True
+    assert meta["size_bytes"] > 0
+
+    status = get_rolling_snapshot_status(test_settings)
+    assert status["exists"] is True
+    assert status["integrity_verified"] is True
+    assert status["size_bytes"] == meta["size_bytes"]
+
+    # Rolling snapshot stays isolated from manual backups list and cannot be deleted as manual
+    assert not any(b["filename"] == "latest.db" for b in list_backups(test_settings))
+    assert delete_backup("latest.db", test_settings) is False
+
+    # API routes
+    app = create_app(test_settings)
+    client = TestClient(app)
+    r_status = client.get("/api/system/backups/rolling")
+    assert r_status.status_code == 200
+    assert r_status.json()["exists"] is True
+
+    r_refresh = client.post("/api/system/backups/rolling/refresh")
+    assert r_refresh.status_code == 200
+    assert r_refresh.json()["integrity_verified"] is True
+
+    # Scheduler respects interval and skips redundant refreshes
+    scheduler = BackgroundScheduler(test_settings, initial_delay_seconds=0)
+    with (
+        patch.object(scheduler, "_gmail_sync_due", return_value=False),
+        patch("mymonee.scheduler.worker.run_full_reconciliation"),
+        patch("mymonee.scheduler.worker.refresh_rolling_snapshot", return_value=meta) as mock_snap,
+    ):
+        # Recent meta exists from r_refresh above, so initial run skips within interval
+        asyncio.run(scheduler._run_periodic_jobs())
+        mock_snap.assert_not_called()
+
+        # When outdated/missing meta, scheduler refreshes once and then skips next tick
+        (test_settings.resolved_data_dir() / "backups" / "latest.db.meta.json").unlink()
+        (test_settings.resolved_data_dir() / "backups" / "latest.db").unlink()
+        asyncio.run(scheduler._run_periodic_jobs())
+        mock_snap.assert_called_once_with(test_settings)
+
+        asyncio.run(scheduler._run_periodic_jobs())
+        mock_snap.assert_called_once()

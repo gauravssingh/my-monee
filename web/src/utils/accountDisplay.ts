@@ -36,11 +36,13 @@ export function getAccountBrandInfo(
   const name = (rawName || "").trim();
   const lower = name.toLowerCase();
 
+  const isExplicitBank =
+    accountType?.toUpperCase() === "BANK" || accountType?.toUpperCase() === "BANK_ACCOUNT";
   const isCard =
     accountType === "CREDIT_CARD" ||
     lower.includes("credit card") ||
     lower.includes("card") ||
-    Boolean(cardLast4);
+    (!isExplicitBank && Boolean(cardLast4));
 
   const isCash = accountType === "CASH" || lower.includes("cash");
   const isWallet = accountType === "WALLET" || lower.includes("wallet") || lower.includes("fastag") || lower.includes("paytm");
@@ -121,9 +123,10 @@ export function getAccountBrandInfo(
     clean = clean.replace(/^default\s*cash\s*account/i, "Cash").replace(/^cash\s*account/i, "Cash").trim();
   }
 
-  // If after stripping the name is empty or just "Bank", set sensible generic description
+  // If after stripping the name is empty or just "Bank", keep recognizable bank brand name
   if (!clean || clean.toLowerCase() === "bank") {
     if (isCard) clean = "Credit Card";
+    else if (brandName !== "Bank") clean = brandName;
     else if (accountType === "BANK" || !accountType) clean = "Savings Account";
     else clean = brandName;
   }

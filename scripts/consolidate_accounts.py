@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import argparse
-from sqlalchemy import select, update, delete
-from sqlalchemy.orm import Session
 
+from sqlalchemy import select, update
+
+from mymonee.db.models import Account, Posting, RecurringTransaction, Transaction
 from mymonee.db.session import get_session_factory
-from mymonee.db.models import Account, Transaction, Posting, RecurringTransaction
 
 
 def consolidate_accounts(*, apply: bool = False) -> None:
@@ -21,11 +21,43 @@ def consolidate_accounts(*, apply: bool = False) -> None:
         # (name, new_name, type, last4_card, masked_num, is_asset, is_liab)
         target_mappings = [
             ("Axis Bank", "Axis Bank (XX4821)", "BANK", None, "****4821", True, False),
-            ("Standard Chartered", "Standard Chartered Bank (XX3918)", "BANK", None, "****3918", True, False),
+            (
+                "Standard Chartered",
+                "Standard Chartered Bank (XX3918)",
+                "BANK",
+                None,
+                "****3918",
+                True,
+                False,
+            ),
             ("XXXX43 Account", "ICICI Bank (XX2746)", "BANK", None, "****2746", True, False),
-            ("Credit Card 7315", "Axis Bank Credit Card (XX7315)", "CREDIT_CARD", "7315", None, False, True),
-            ("Credit Card 6402", "Scapia VISA Credit Card (XX6402)", "CREDIT_CARD", "6402", None, False, True),
-            ("Credit Card 5287", "Scapia RuPay Credit Card (XX5287)", "CREDIT_CARD", "5287", None, False, True),
+            (
+                "Credit Card 7315",
+                "Axis Bank Credit Card (XX7315)",
+                "CREDIT_CARD",
+                "7315",
+                None,
+                False,
+                True,
+            ),
+            (
+                "Credit Card 6402",
+                "Scapia VISA Credit Card (XX6402)",
+                "CREDIT_CARD",
+                "6402",
+                None,
+                False,
+                True,
+            ),
+            (
+                "Credit Card 5287",
+                "Scapia RuPay Credit Card (XX5287)",
+                "CREDIT_CARD",
+                "5287",
+                None,
+                False,
+                True,
+            ),
             ("Credit Card 1323", "Credit Card (XX1323)", "CREDIT_CARD", "1323", None, False, True),
             ("FASTag Wallet", "FASTag Wallet", "WALLET", None, None, True, False),
             ("Default Cash Account", "Default Cash Account", "CASH", None, None, True, False),
@@ -71,7 +103,17 @@ def consolidate_accounts(*, apply: bool = False) -> None:
 
             # Axis Bank (XX4821)
             if (
-                old_acc in ["****4821", "XX4821", "Axis Bank", "****3527", "XXXX000", "XXXX111", "****4093", "Axis Bank (XX4821)"]
+                old_acc
+                in [
+                    "****4821",
+                    "XX4821",
+                    "Axis Bank",
+                    "****3527",
+                    "XXXX000",
+                    "XXXX111",
+                    "****4093",
+                    "Axis Bank (XX4821)",
+                ]
                 or "A/c no. XX4821" in desc
                 or "Axis Bank A/c" in desc
             ):
@@ -83,7 +125,13 @@ def consolidate_accounts(*, apply: bool = False) -> None:
 
             # Standard Chartered Bank (XX3918)
             elif (
-                old_acc in ["****3918", "Standard Chartered", "Standard Chartered Bank", "Standard Chartered Bank (XX3918)"]
+                old_acc
+                in [
+                    "****3918",
+                    "Standard Chartered",
+                    "Standard Chartered Bank",
+                    "Standard Chartered Bank (XX3918)",
+                ]
                 or "Standard Chartered" in desc
             ):
                 new_acc = "Standard Chartered Bank (XX3918)"
@@ -146,7 +194,6 @@ def consolidate_accounts(*, apply: bool = False) -> None:
 
         # 3. Re-map Postings & Recurring Transactions pointing to non-canonical accounts
         axis_acc = canonical_accounts["Axis Bank (XX4821)"]
-        axis_card = canonical_accounts["Axis Bank Credit Card (XX7315)"]
 
         # Default non-canonical postings to primary Axis account
         if apply:
@@ -171,12 +218,12 @@ def consolidate_accounts(*, apply: bool = False) -> None:
 
         if apply:
             session.commit()
-            print(f"Successfully consolidated accounts!")
+            print("Successfully consolidated accounts!")
             print(f"  - Canonical accounts active (9): {list(canonical_accounts.keys())}")
             print(f"  - Purged junk/artifact accounts: {purged_count}")
             print(f"  - Relinked transactions: {relinked_tx_count}")
         else:
-            print(f"[DRY-RUN] Consolidation Plan:")
+            print("[DRY-RUN] Consolidation Plan:")
             print(f"  - Canonical accounts to keep/rename (9): {list(canonical_accounts.keys())}")
             print(f"  - Junk accounts to purge: {purged_count}")
             print(f"  - Transactions to relink: {relinked_tx_count}")

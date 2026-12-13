@@ -61,15 +61,15 @@ export default function TransactionDetailModal({
         {/* Header Strip */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "18px" }}>
           <div style={{ minWidth: 0, flex: "1 1 auto" }}>
-            <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 3 }}>
+            <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 3 }}>
               Transaction Details
             </div>
             <h2
               id="tx-detail-title"
               style={{
                 margin: 0,
-                fontSize: "22px",
-                fontWeight: 600,
+                fontSize: "var(--text-xl)",
+                fontWeight: 700,
                 lineHeight: 1.25,
                 whiteSpace: "nowrap",
                 overflow: "hidden",
@@ -80,7 +80,7 @@ export default function TransactionDetailModal({
             >
               {merchant}
             </h2>
-            <div style={{ fontSize: "13px", color: "var(--ink-muted)", marginTop: 4 }}>
+            <div style={{ fontSize: "var(--text-sm)", color: "var(--ink-muted)", marginTop: 4 }}>
               {formatDate(transaction.transaction_date)}
             </div>
           </div>
@@ -98,7 +98,7 @@ export default function TransactionDetailModal({
                   }
                 }}
                 style={{
-                  fontSize: "13px",
+                  fontSize: "var(--text-sm)",
                   color: "var(--ink-muted)",
                   padding: "4px 8px",
                   display: "inline-flex",
@@ -108,9 +108,9 @@ export default function TransactionDetailModal({
                 }}
                 title="View source notification email"
               >
-                <span style={{ fontSize: "14px" }}>✉</span>
+                <span style={{ fontSize: "var(--text-base)" }}>✉</span>
                 <span>Email</span>
-                <span style={{ fontSize: "11px", opacity: 0.8 }}>↗</span>
+                <span style={{ fontSize: "var(--text-2xs)", opacity: 0.8 }}>↗</span>
               </button>
             )}
             <button
@@ -139,12 +139,12 @@ export default function TransactionDetailModal({
           }}
         >
           <div>
-            <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, letterSpacing: "0.04em" }}>
+            <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, letterSpacing: "0.04em" }}>
               {isCredit ? "INFLOW / CREDIT" : "OUTFLOW / DEBIT"}
             </div>
             <div
               style={{
-                fontSize: "24px",
+                fontSize: "1.5rem",
                 fontWeight: 700,
                 fontVariantNumeric: "tabular-nums",
                 color: isCredit ? "var(--credit)" : "var(--debit)",
@@ -157,11 +157,11 @@ export default function TransactionDetailModal({
           </div>
           <div>
             {transaction.needs_review ? (
-              <span className="badge review" style={{ fontSize: "12px", padding: "4px 9px", fontWeight: 600 }}>
+              <span className="badge review" style={{ fontSize: "var(--text-xs)", padding: "4px 9px", fontWeight: 600 }}>
                 ⚠ Needs Review
               </span>
             ) : (
-              <span className="badge ok" style={{ fontSize: "12px", padding: "4px 9px", fontWeight: 600 }}>
+              <span className="badge ok" style={{ fontSize: "var(--text-xs)", padding: "4px 9px", fontWeight: 600 }}>
                 ✓ Classified
               </span>
             )}
@@ -171,12 +171,12 @@ export default function TransactionDetailModal({
         {/* Structured Field Grid */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px 14px", marginBottom: "20px" }}>
           <div>
-            <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
+            <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
               Category
             </div>
             <div
               style={{
-                fontSize: "14px",
+                fontSize: "var(--text-base)",
                 lineHeight: 1.4,
                 display: "flex",
                 alignItems: "center",
@@ -187,13 +187,13 @@ export default function TransactionDetailModal({
             >
               {transaction.category ? (
                 <>
-                  <span style={{ fontSize: "15px", lineHeight: 1, display: "inline-flex", alignItems: "center" }} aria-hidden="true">
+                  <span style={{ fontSize: "var(--text-md)", lineHeight: 1, display: "inline-flex", alignItems: "center" }} aria-hidden="true">
                     {getCategoryIcon(transaction.category)}
                   </span>
                   <span style={{ fontWeight: 600 }}>{transaction.category}</span>
                   {transaction.subcategory && (
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                      <span style={{ color: "var(--ink-muted)", fontWeight: 400, fontSize: "13px" }}>→</span>
+                      <span style={{ color: "var(--ink-muted)", fontWeight: 400, fontSize: "var(--text-sm)" }}>→</span>
                       <span style={{ fontWeight: 500, color: "var(--ink)" }}>{transaction.subcategory}</span>
                     </span>
                   )}
@@ -205,10 +205,10 @@ export default function TransactionDetailModal({
           </div>
 
           <div>
-            <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
+            <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
               Account
             </div>
-            <div style={{ fontWeight: 600, fontSize: "14px", lineHeight: 1.4 }}>
+            <div style={{ fontWeight: 600, fontSize: "var(--text-base)", lineHeight: 1.4 }}>
               {transaction.account ? (
                 <AccountBadge accountName={transaction.account} logoSize={20} />
               ) : (
@@ -218,13 +218,13 @@ export default function TransactionDetailModal({
           </div>
 
           <div>
-            <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
+            <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
               Classification Source
             </div>
-            <div style={{ fontSize: "14px", color: "var(--ink)", lineHeight: 1.4, fontWeight: 500 }}>
+            <div style={{ fontSize: "var(--text-base)", color: "var(--ink)", lineHeight: 1.4, fontWeight: 500 }}>
               {formatSource(transaction.classification_source)}
               {transaction.classification_signals?.rule_name && (
-                <span style={{ fontSize: "11px", color: "var(--accent)", marginLeft: 6, display: "inline-block", fontWeight: 600 }}>
+                <span style={{ fontSize: "var(--text-2xs)", color: "var(--accent)", marginLeft: 6, display: "inline-block", fontWeight: 600 }}>
                   ({transaction.classification_signals.rule_name})
                 </span>
               )}
@@ -232,10 +232,10 @@ export default function TransactionDetailModal({
           </div>
 
           <div>
-            <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
+            <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
               Transaction Type
             </div>
-            <div style={{ fontSize: "14px", textTransform: "capitalize", color: "var(--ink)", lineHeight: 1.4, fontWeight: 500 }}>
+            <div style={{ fontSize: "var(--text-base)", textTransform: "capitalize", color: "var(--ink)", lineHeight: 1.4, fontWeight: 500 }}>
               {transaction.transaction_type || "Purchase"}
             </div>
           </div>
@@ -244,7 +244,7 @@ export default function TransactionDetailModal({
         {/* Linked Relationships (Refunds / Transfers) */}
         {links.length > 0 && (
           <div style={{ marginBottom: "20px" }}>
-            <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>
+            <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>
               Reconciled Relationships ({links.length})
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -260,7 +260,7 @@ export default function TransactionDetailModal({
                       background: isRefund ? "rgba(16, 185, 129, 0.06)" : "rgba(59, 130, 246, 0.06)",
                       border: `1px solid ${isRefund ? "var(--credit, #10b981)" : "var(--accent, #3b82f6)"}`,
                       borderRadius: "var(--radius-sm)",
-                      fontSize: "13px",
+                      fontSize: "var(--text-sm)",
                       lineHeight: 1.4,
                       display: "flex",
                       alignItems: "center",
@@ -271,14 +271,14 @@ export default function TransactionDetailModal({
                     <div>
                       <div style={{ fontWeight: 600, color: "var(--ink)", display: "flex", alignItems: "center", gap: 6 }}>
                         <span>{isRefund ? "↩ Paired Refund" : isTransfer ? "⇄ Matched Transfer" : "🔗 Linked Event"}</span>
-                        <span style={{ fontSize: "11px", opacity: 0.7 }}>({Math.round((link.confidence || 1) * 100)}% match)</span>
+                        <span style={{ fontSize: "var(--text-2xs)", opacity: 0.7 }}>({Math.round((link.confidence || 1) * 100)}% match)</span>
                       </div>
-                      <div style={{ fontSize: "12px", color: "var(--ink-muted)", marginTop: 2 }}>
+                      <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)", marginTop: 2 }}>
                         {link.notes || (relTx ? `${relTx.merchant_normalized || relTx.merchant_raw || relTx.description} (${formatMoney(relTx.amount, relTx.currency)} on ${formatDate(relTx.transaction_date)})` : "")}
                       </div>
                     </div>
                     {relTx && (
-                      <span style={{ fontWeight: 600, fontFamily: "var(--font-mono, monospace)" }}>
+                      <span style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
                         {formatMoney(relTx.amount, relTx.currency)}
                       </span>
                     )}
@@ -291,7 +291,7 @@ export default function TransactionDetailModal({
 
         {/* Raw Bank Notification / Description */}
         <div style={{ marginBottom: "24px" }}>
-          <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>
+          <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>
             Raw Bank Notification / Description
           </div>
           <div
@@ -300,7 +300,7 @@ export default function TransactionDetailModal({
               background: "var(--surface-muted, rgba(0,0,0,0.02))",
               border: "1px solid var(--line)",
               borderRadius: "var(--radius-sm)",
-              fontSize: "13px",
+              fontSize: "var(--text-sm)",
               lineHeight: 1.45,
               color: "var(--ink)",
               wordBreak: "break-word",

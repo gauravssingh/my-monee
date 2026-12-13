@@ -1,0 +1,12 @@
+# Apple India Tax Invoices and subscription renewal receipts
+name: apple_receipt
+priority: 75
+sender_patterns:
+  - "no_reply@email\\.apple\\.com"
+  - "do_not_reply@email\\.apple\\.com"
+subject_patterns:
+  - "your invoice from apple"
+  - "your receipt from apple"
+body_patterns:
+  - "apple distribution international"
+  - "order id:"

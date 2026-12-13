@@ -39,29 +39,11 @@ export default function PageHeader({
             {breadcrumbs}
           </div>
         )}
-        <h1
-          style={{
-            margin: 0,
-            fontFamily: "var(--font-display)",
-            fontSize: "var(--text-2xl, 1.75rem)",
-            fontWeight: 600,
-            letterSpacing: "-0.02em",
-            color: "var(--ink)",
-            lineHeight: 1.2,
-          }}
-        >
+          <h1 style={{ color: "var(--ink)" }}>
           {title}
         </h1>
         {subtitle && (
-          <p
-            className="lead"
-            style={{
-              margin: "var(--space-1, 4px) 0 0",
-              fontSize: "var(--text-sm, 0.82rem)",
-              color: "var(--ink-muted)",
-              lineHeight: 1.45,
-            }}
-          >
+          <p className="lead">
             {subtitle}
           </p>
         )}

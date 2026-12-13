@@ -7,7 +7,9 @@ export type BadgeVariant =
   | "danger"
   | "info"
   | "credit"
-  | "debit";
+  | "debit"
+  | "teal"
+  | "orange";
 
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
@@ -53,6 +55,18 @@ export default function Badge({
           color: "var(--info, #2d5b88)",
           border: "1px solid rgba(45, 91, 136, 0.2)",
         };
+      case "teal":
+        return {
+          bg: "var(--accent-teal-soft, rgba(25, 165, 129, 0.15))",
+          color: "var(--accent-teal, #19A581)",
+          border: "1px solid rgba(25, 165, 129, 0.25)",
+        };
+      case "orange":
+        return {
+          bg: "var(--accent-orange-soft, rgba(241, 107, 50, 0.15))",
+          color: "var(--accent-orange, #F16B32)",
+          border: "1px solid rgba(241, 107, 50, 0.25)",
+        };
       case "neutral":
       default:
         return {
@@ -74,7 +88,7 @@ export default function Badge({
         alignItems: "center",
         gap: 4,
         padding: isSm ? "2px 7px" : "3px 10px",
-        fontSize: isSm ? "var(--text-2xs, 0.72rem)" : "var(--text-xs, 0.78rem)",
+        fontSize: isSm ? "var(--text-2xs)" : "var(--text-xs)",
         fontWeight: 600,
         borderRadius: "var(--radius-sm, 4px)",
         letterSpacing: "0.01em",

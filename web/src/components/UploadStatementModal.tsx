@@ -88,10 +88,10 @@ export function UploadStatementModal({
 
         <header className="modal-header" style={{ flexShrink: 0, borderBottom: "1px solid var(--line)", paddingBottom: 16 }}>
           <div>
-            <h2 id={titleId} style={{ margin: 0, fontSize: "1.2rem" }}>
+            <h2 id={titleId}>
               Upload Statement (Bank / Card)
             </h2>
-            <p className="lead" style={{ margin: "4px 0 0", fontSize: "0.85rem", color: "var(--ink-muted)" }}>
+            <p className="lead" style={{ margin: "4px 0 0", fontSize: "var(--text-sm)" }}>
               Add a PDF statement to your secure local Statement Vault.
             </p>
           </div>

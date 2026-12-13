@@ -1,17 +1,177 @@
-import { useCallback, useEffect, useState, useId, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import { api, type Account, type CreditCardStatement } from "../api";
 import { useToast } from "../hooks/useToast";
 import { formatMoney } from "../format";
 import { useBackdropClose, useModalChrome } from "../hooks/useModalChrome";
-import { StatementDetailModal } from "../components/StatementDetailModal";
-import { PasswordProfileModal } from "../components/PasswordProfileModal";
-import { UploadStatementModal } from "../components/UploadStatementModal";
 import Badge from "../components/common/Badge";
 import PageHeader from "../components/common/PageHeader";
 import AccountBadge from "../components/common/AccountBadge";
+import SurfaceCard from "../components/common/SurfaceCard";
+import MetricCard from "../components/common/MetricCard";
+import EmptyState from "../components/common/EmptyState";
 import { IconCheck, IconAlertTriangle, IconLock } from "../components/common/Icons";
+
+const StatementDetailModal = lazy(() =>
+  import("../components/StatementDetailModal").then((m) => ({ default: m.StatementDetailModal }))
+);
+const PasswordProfileModal = lazy(() =>
+  import("../components/PasswordProfileModal").then((m) => ({ default: m.PasswordProfileModal }))
+);
+const UploadStatementModal = lazy(() =>
+  import("../components/UploadStatementModal").then((m) => ({ default: m.UploadStatementModal }))
+);
+
+function AccountsSkeleton() {
+  return (
+    <>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+          gap: 16,
+          marginBottom: 24,
+        }}
+        aria-hidden="true"
+      >
+        {Array.from({ length: 3 }).map((_, idx) => (
+          <div key={idx} className="skeleton-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <span className="skeleton-box" style={{ width: 120, height: 11 }} />
+            <span className="skeleton-box" style={{ width: 148, height: 28, borderRadius: 8 }} />
+            <span className="skeleton-box" style={{ width: 140, height: 11 }} />
+          </div>
+        ))}
+      </div>
+
+      <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24 }} aria-hidden="true">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, gap: 8 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span className="skeleton-box" style={{ width: 190, height: 16 }} />
+            <span className="skeleton-box" style={{ width: 76, height: 11 }} />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+            <span className="skeleton-box" style={{ width: 84, height: 10 }} />
+            <span className="skeleton-box" style={{ width: 112, height: 18 }} />
+          </div>
+        </div>
+        <SurfaceCard padding="none" style={{ overflow: "hidden" }}>
+          <div className="tx-table-desktop" style={{ padding: "8px 14px", display: "flex", flexDirection: "column", gap: 12 }}>
+            {Array.from({ length: 4 }).map((_, rowIdx) => (
+              <div
+                key={rowIdx}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "2fr 1fr 1.4fr 1fr 72px",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "8px 0",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span className="skeleton-box" style={{ width: 24, height: 24, borderRadius: 8 }} />
+                  <span className="skeleton-box" style={{ width: "60%", height: 13 }} />
+                </div>
+                <span className="skeleton-box" style={{ width: 78, height: 20, borderRadius: 9999 }} />
+                <span className="skeleton-box" style={{ width: 108, height: 12 }} />
+                <span className="skeleton-box" style={{ width: 84, height: 14, justifySelf: "end" }} />
+                <span className="skeleton-box" style={{ width: 48, height: 18, justifySelf: "end" }} />
+              </div>
+            ))}
+          </div>
+          <div className="tx-cards-mobile" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <div key={idx} className="skeleton-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span className="skeleton-box" style={{ width: "52%", height: 14 }} />
+                  <span className="skeleton-box" style={{ width: 76, height: 16 }} />
+                </div>
+                <span className="skeleton-box" style={{ width: "38%", height: 11 }} />
+              </div>
+            ))}
+          </div>
+        </SurfaceCard>
+      </SurfaceCard>
+
+      <CreditCardsSectionSkeleton />
+    </>
+  );
+}
+
+function CreditCardsSectionSkeleton() {
+  return (
+    <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24 }} aria-hidden="true">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, gap: 8 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <span className="skeleton-box" style={{ width: 200, height: 16 }} />
+          <span className="skeleton-box" style={{ width: 64, height: 11 }} />
+        </div>
+        <span className="skeleton-box" style={{ width: 110, height: 20 }} />
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {Array.from({ length: 3 }).map((_, idx) => (
+          <div key={idx} className="skeleton-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1 }}>
+              <span className="skeleton-box" style={{ width: 24, height: 24, borderRadius: 8 }} />
+              <span className="skeleton-box" style={{ width: "42%", height: 14 }} />
+            </div>
+            <span className="skeleton-box" style={{ width: 92, height: 16 }} />
+          </div>
+        ))}
+      </div>
+    </SurfaceCard>
+  );
+}
+
+function ClosedAccountsSectionSkeleton() {
+  return (
+    <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24, opacity: 0.9 }} aria-hidden="true">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+        <span className="skeleton-box" style={{ width: 148, height: 16 }} />
+        <span className="skeleton-box" style={{ width: 64, height: 18, borderRadius: 9999 }} />
+      </div>
+      <div className="skeleton-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <span className="skeleton-box" style={{ width: "45%", height: 14 }} />
+        <span className="skeleton-box" style={{ width: 72, height: 14 }} />
+      </div>
+    </SurfaceCard>
+  );
+}
+
+function LazyVisibleSection({
+  children,
+  fallback,
+  rootMargin = "180px 0px",
+}: {
+  children: ReactNode;
+  fallback: ReactNode;
+  rootMargin?: string;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (visible) return;
+    const el = hostRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible, rootMargin]);
+
+  return <div ref={hostRef}>{visible ? children : fallback}</div>;
+}
 
 
 function AccountModal({
@@ -39,7 +199,11 @@ function AccountModal({
 
   useEffect(() => {
     if (open && account) {
-      setFormData(account);
+      setFormData({
+        ...account,
+        account_type: (account.account_type || "BANK").toUpperCase(),
+        status: account.status || "active",
+      });
     } else {
       setFormData({
         name: "",
@@ -52,6 +216,7 @@ function AccountModal({
         upi_identifier_masked: "",
         credit_limit: 0,
         opening_balance: 0,
+        status: "active",
       });
     }
   }, [open, account]);
@@ -116,7 +281,7 @@ function AccountModal({
 
         <header className="modal-header" style={{ flexShrink: 0, padding: "16px 20px 12px", borderBottom: "1px solid var(--line)" }}>
           <div>
-            <h2 id={titleId} style={{ margin: 0, fontSize: "1.15rem", fontWeight: 600, color: "var(--ink)" }}>
+            <h2 id={titleId}>
               {account?.id ? "Edit Account" : "Add Account"}
             </h2>
             <p className="lead" style={{ margin: "2px 0 0", fontSize: "0.8rem", color: "var(--ink-muted)" }}>
@@ -212,6 +377,91 @@ function AccountModal({
                   })}
                 </div>
               </div>
+
+              <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 6 }}>
+                  Account Status
+                </label>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, width: "100%", minWidth: 0 }}>
+                  {[
+                    { id: "active", label: "Active" },
+                    { id: "closed", label: "Closed" },
+                  ].map((st) => {
+                    const currentStatus = formData.status || "active";
+                    const isSelected = currentStatus === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setFormData({ ...formData, status: st.id })}
+                        style={{
+                          padding: "4px 11px",
+                          height: 28,
+                          borderRadius: "var(--radius-sm)",
+                          border: `1px solid ${isSelected ? (st.id === "closed" ? "var(--ink-muted)" : "var(--accent)") : "var(--line)"}`,
+                          background: isSelected ? (st.id === "closed" ? "var(--surface-muted)" : "var(--accent-soft)") : "var(--surface)",
+                          color: isSelected ? (st.id === "closed" ? "var(--ink)" : "var(--accent)") : "var(--ink-muted)",
+                          fontWeight: isSelected ? 600 : 400,
+                          cursor: "pointer",
+                          fontSize: "0.8rem",
+                          outline: "none",
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        {st.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(formData.status || "active") === "closed" && (
+                  <div style={{ fontSize: "0.75rem", color: "var(--ink-muted)", marginTop: 4 }}>
+                    Closed accounts preserve historical transactions but are excluded from active balances and new UPI matching.
+                  </div>
+                )}
+              </div>
+
+              {formData.is_asset && !formData.is_liability && (
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 6 }}>
+                    Cashflow Role
+                  </label>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, width: "100%", minWidth: 0 }}>
+                    {[
+                      { id: "default", value: null as "operating" | "savings" | null, label: "Auto (Default)" },
+                      { id: "operating", value: "operating" as const, label: "Operating Cash (Spendable)" },
+                      { id: "savings", value: "savings" as const, label: "Savings Reserve (Untouched)" },
+                    ].map((roleOpt) => {
+                      const currVal = formData.cash_role || null;
+                      const isSelected = currVal === roleOpt.value;
+                      return (
+                        <button
+                          key={roleOpt.id}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, cash_role: roleOpt.value })}
+                          style={{
+                            padding: "4px 11px",
+                            height: 28,
+                            borderRadius: "var(--radius-sm)",
+                            border: `1px solid ${isSelected ? (roleOpt.value === "savings" ? "var(--credit)" : "var(--accent)") : "var(--line)"}`,
+                            background: isSelected ? (roleOpt.value === "savings" ? "var(--credit-soft)" : "var(--accent-soft)") : "var(--surface)",
+                            color: isSelected ? (roleOpt.value === "savings" ? "var(--credit)" : "var(--accent)") : "var(--ink-secondary)",
+                            fontWeight: isSelected ? 600 : 400,
+                            cursor: "pointer",
+                            fontSize: "0.8rem",
+                            outline: "none",
+                            transition: "all 0.15s ease",
+                          }}
+                        >
+                          {roleOpt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)", marginTop: 4 }}>
+                    Savings Reserve accounts appear on your Dashboard but stay excluded from Safe-to-Spend runway.
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 
@@ -381,6 +631,121 @@ function AccountModal({
               )}
             </div>
           </section>
+
+          {formData.account_type === "CREDIT_CARD" && (
+            <section style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 }}>
+              <h3 style={{ fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-muted)", margin: 0, fontWeight: 700 }}>
+                BILLING CYCLE &amp; DATES
+              </h3>
+              <div className="account-form-grid" style={{ gap: 10 }}>
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Billing Cycle Start Day
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={31}
+                    value={formData.billing_cycle_start_day ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setFormData({
+                        ...formData,
+                        billing_cycle_start_day: raw ? parseInt(raw, 10) : null,
+                      });
+                    }}
+                    placeholder="e.g. 21"
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Billing Cycle End Day
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={31}
+                    value={formData.billing_cycle_end_day ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setFormData({
+                        ...formData,
+                        billing_cycle_end_day: raw ? parseInt(raw, 10) : null,
+                      });
+                    }}
+                    placeholder="e.g. 20"
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Statement Release Day
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={31}
+                    value={formData.statement_release_day ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setFormData({
+                        ...formData,
+                        statement_release_day: raw ? parseInt(raw, 10) : null,
+                      });
+                    }}
+                    placeholder="e.g. 21"
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div className="field" style={{ width: "100%", minWidth: 0 }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Payment Due Day
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={31}
+                    value={formData.payment_due_day ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setFormData({
+                        ...formData,
+                        payment_due_day: raw ? parseInt(raw, 10) : null,
+                      });
+                    }}
+                    placeholder="e.g. 9"
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div className="field" style={{ width: "100%", minWidth: 0, gridColumn: "1 / -1" }}>
+                  <label className="label" style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
+                    Last Payment Date
+                  </label>
+                  <input
+                    type="date"
+                    className="input"
+                    value={formData.last_payment_date ? formData.last_payment_date.slice(0, 10) : ""}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        last_payment_date: e.target.value || null,
+                      })
+                    }
+                    style={{ width: "100%", height: 34, minWidth: 0, boxSizing: "border-box" }}
+                  />
+                </div>
+              </div>
+            </section>
+          )}
         </div>
 
         <footer
@@ -420,11 +785,26 @@ function formatPeriod(startStr: string | null | undefined, endStr: string | null
   return startStr || endStr || "—";
 }
 
-function formatDate(dateStr: string | null | undefined): string {
+function formatOrdinalDay(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+function formatDate(dateStr: string | null | undefined, includeYear = false): string {
   if (!dateStr) return "—";
   try {
     const d = new Date(dateStr);
-    return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+    return d.toLocaleDateString("en-IN", includeYear ? { day: "2-digit", month: "short", year: "numeric" } : { day: "2-digit", month: "short" });
   } catch {
     return dateStr;
   }
@@ -470,6 +850,7 @@ function getStatusBadge(status: string) {
 
 function CreditCardAccountItem({
   account,
+  statementRefreshKey,
   onEdit,
   onDelete,
   onOpenStatementDetail,
@@ -477,6 +858,7 @@ function CreditCardAccountItem({
   onOpenUploadStatement,
 }: {
   account: Account;
+  statementRefreshKey: number;
   onEdit: () => void;
   onDelete: () => void;
   onOpenStatementDetail: (stmt: CreditCardStatement) => void;
@@ -533,7 +915,7 @@ function CreditCardAccountItem({
     if (expanded && activeTab === "statements") {
       loadStatements();
     }
-  }, [expanded, activeTab, loadStatements]);
+  }, [expanded, activeTab, loadStatements, statementRefreshKey]);
 
   const maskedCard = account.card_last4
     ? `•••• ${account.card_last4}`
@@ -704,6 +1086,53 @@ function CreditCardAccountItem({
                   {formatMoney(account.balance, account.currency)}
                 </div>
               </div>
+              {account.statement_due !== undefined && account.statement_due !== null && (
+                <div>
+                  <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Last Statement Due</div>
+                  <div style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 3, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span>{formatMoney(account.statement_due, account.currency)}</span>
+                    {account.statement_payment_status && (
+                      <span
+                        className={`badge ${
+                          account.statement_payment_status === "PAID"
+                            ? "badge-success"
+                            : account.statement_payment_status === "PARTIAL"
+                            ? "badge-warning"
+                            : account.statement_payment_status === "UNPAID"
+                            ? "badge-danger"
+                            : ""
+                        }`}
+                        style={{ fontSize: "0.68rem", padding: "1px 6px" }}
+                      >
+                        {account.statement_payment_status}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+              {account.unbilled_spend !== undefined && account.unbilled_spend !== null && (
+                <div>
+                  <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Unbilled Spend</div>
+                  <div style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 3 }}>
+                    {formatMoney(account.unbilled_spend, account.currency)}
+                  </div>
+                </div>
+              )}
+              {account.cycle_spend !== undefined && account.cycle_spend !== null && (
+                <div>
+                  <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Current Cycle Spend</div>
+                  <div style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 3 }}>
+                    {formatMoney(account.cycle_spend, account.currency)}
+                  </div>
+                  {account.cycle_start && account.cycle_end && (
+                    <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", marginTop: 2 }}>
+                      {formatDate(account.cycle_start)} – {formatDate(account.cycle_end)}
+                      {account.cycle_tx_count != null ? ` · ${account.cycle_tx_count} txn${account.cycle_tx_count === 1 ? "" : "s"}` : ""}
+                      {!account.cycle_configured ? " (month)" : ""}
+                    </div>
+                  )}
+                </div>
+              )}
               <div>
                 <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Credit Limit</div>
                 <div style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 3 }}>
@@ -714,6 +1143,32 @@ function CreditCardAccountItem({
                 <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Available Credit</div>
                 <div style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 3, color: "var(--credit)" }}>
                   {account.credit_limit ? formatMoney(Math.max(0, account.credit_limit - account.balance), account.currency) : "—"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Billing Cycle</div>
+                <div style={{ fontSize: "0.95rem", fontWeight: 500, marginTop: 3 }}>
+                  {account.billing_cycle_start_day && account.billing_cycle_end_day
+                    ? `${formatOrdinalDay(account.billing_cycle_start_day)} – ${formatOrdinalDay(account.billing_cycle_end_day)}`
+                    : "—"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Statement Release</div>
+                <div style={{ fontSize: "0.95rem", fontWeight: 500, marginTop: 3 }}>
+                  {account.statement_release_day ? `${formatOrdinalDay(account.statement_release_day)} of month` : "—"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Payment Due Day</div>
+                <div style={{ fontSize: "0.95rem", fontWeight: 500, marginTop: 3 }}>
+                  {account.payment_due_day ? `${formatOrdinalDay(account.payment_due_day)} of month` : "—"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Last Payment Date</div>
+                <div style={{ fontSize: "0.95rem", fontWeight: 500, marginTop: 3 }}>
+                  {account.last_payment_date ? formatDate(account.last_payment_date, true) : "—"}
                 </div>
               </div>
               <div>
@@ -773,11 +1228,32 @@ function CreditCardAccountItem({
               </div>
 
               {loadingStatements ? (
-                <div className="empty" style={{ padding: 20 }}>Loading statements...</div>
+                <div style={{ padding: "8px 4px", display: "flex", flexDirection: "column", gap: 10 }} aria-hidden="true">
+                  {Array.from({ length: 3 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1.4fr 1fr 1fr 90px 80px 64px",
+                        alignItems: "center",
+                        gap: 10,
+                        padding: "8px 6px",
+                        borderBottom: "1px solid var(--line)",
+                      }}
+                    >
+                      <span className="skeleton-box" style={{ width: "80%", height: 12 }} />
+                      <span className="skeleton-box" style={{ width: "75%", height: 12 }} />
+                      <span className="skeleton-box" style={{ width: "75%", height: 12 }} />
+                      <span className="skeleton-box" style={{ width: 68, height: 13, justifySelf: "end" }} />
+                      <span className="skeleton-box" style={{ width: 64, height: 18, borderRadius: 9999 }} />
+                      <span className="skeleton-box" style={{ width: 48, height: 16, justifySelf: "end" }} />
+                    </div>
+                  ))}
+                </div>
               ) : statements.length > 0 ? (
                 <>
-                  {/* Desktop Statements Table */}
-                  <div className="tx-table-desktop" style={{ overflowX: "auto" }}>
+                  {/* Desktop Statements Table with internal scrolling */}
+                  <div className="tx-table-desktop table-scroll-container table-scroll-compact">
                     <table style={{ width: "100%", fontSize: "0.85rem" }}>
                       <thead>
                         <tr style={{ borderBottom: "1px solid var(--line)" }}>
@@ -817,12 +1293,16 @@ function CreditCardAccountItem({
                               </span>
                             </div>
                           </th>
+                          <th style={{ textAlign: "right", padding: "8px 6px" }}>Due / Payment</th>
                           <th style={{ textAlign: "left", padding: "8px 6px" }}>Status</th>
                           <th style={{ textAlign: "right", padding: "8px 6px" }}>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {sortedStatements.map((stmt) => (
+                        {sortedStatements.map((stmt) => {
+                          const dueAmt = stmt.summary?.total_due ?? stmt.total_amount_due ?? null;
+                          const matched = stmt.matched_payments || [];
+                          return (
                           <tr
                             key={stmt.id}
                             style={{ borderBottom: "1px solid var(--line)", cursor: "pointer" }}
@@ -836,6 +1316,26 @@ function CreditCardAccountItem({
                             </td>
                             <td style={{ padding: "10px 6px", color: "var(--ink-muted)", fontSize: "0.82rem" }}>
                               {formatDate(stmt.email_received_at || stmt.discovered_at)}
+                            </td>
+                            <td style={{ padding: "10px 6px", textAlign: "right" }}>
+                              {dueAmt !== null ? (
+                                <div>
+                                  <div style={{ fontWeight: 600 }}>{formatMoney(dueAmt, account.currency)}</div>
+                                  {stmt.payment_status && (
+                                    <div style={{ fontSize: "0.74rem", marginTop: 2, color: stmt.payment_status === "PAID" ? "var(--credit)" : stmt.payment_status === "UNPAID" ? "var(--danger)" : "var(--ink-muted)" }}>
+                                      {stmt.payment_status === "PAID"
+                                        ? `Paid${matched[0] ? ` (${formatDate(matched[0].transaction_date)})` : ""}`
+                                        : stmt.payment_status === "PARTIAL"
+                                        ? `Paid ${formatMoney(stmt.paid_amount || 0, account.currency)}`
+                                        : stmt.payment_status === "NO_DUE"
+                                        ? "No due"
+                                        : "Unpaid"}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span style={{ color: "var(--ink-muted)" }}>—</span>
+                              )}
                             </td>
                             <td style={{ padding: "10px 6px" }}>
                               {getStatusBadge(stmt.status)}
@@ -874,7 +1374,8 @@ function CreditCardAccountItem({
                               </div>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -966,20 +1467,16 @@ export default function AccountsPage() {
   const [passwordProfileOpen, setPasswordProfileOpen] = useState(false);
   const [uploadAccount, setUploadAccount] = useState<Account | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [statementRefreshKey, setStatementRefreshKey] = useState(0);
+  const [syncingCards, setSyncingCards] = useState(false);
 
   const { showToast } = useToast();
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [accRes, sysRes] = await Promise.all([
-        api.accounts(),
-        api.system()
-      ]);
+      const accRes = await api.accounts();
       setAccounts(accRes.accounts);
-      if (sysRes.app?.upi_handles) {
-        setValidHandles(sysRes.app.upi_handles);
-      }
     } catch (err: any) {
       showToast(err.message, "error");
     } finally {
@@ -988,7 +1485,17 @@ export default function AccountsPage() {
   }, [showToast]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    api
+      .system()
+      .then((sysRes) => {
+        if (sysRes.app?.upi_handles) {
+          setValidHandles(sysRes.app.upi_handles);
+        }
+      })
+      .catch(() => {
+        // UPI handle hints are non-blocking for initial accounts render.
+      });
   }, [loadData]);
 
   const handleSave = async (data: Partial<Account>) => {
@@ -1017,16 +1524,45 @@ export default function AccountsPage() {
     }
   };
 
-  if (loading && accounts.length === 0) return <div className="empty">Loading accounts...</div>;
+  const handleSyncCardCycles = async () => {
+    setSyncingCards(true);
+    try {
+      const res = await api.reconcileCreditCards();
+      await loadData();
+      setStatementRefreshKey((k) => k + 1);
+      showToast(
+        res.core_records_updated > 0
+          ? `Synced ${res.core_records_updated} card record(s) from statements & payments`
+          : "All credit card records are up to date",
+        "success"
+      );
+    } catch (err: any) {
+      showToast(err.message || "Failed to sync credit card records", "error");
+    } finally {
+      setSyncingCards(false);
+    }
+  };
 
-  const assets = accounts.filter(a => a.is_asset);
-  const liabilities = accounts.filter(a => a.is_liability);
+  const isInitialLoading = loading && accounts.length === 0;
+  const activeAccounts = accounts.filter(a => a.status !== "closed");
+  const closedAccounts = accounts.filter(a => a.status === "closed");
+  const assets = activeAccounts.filter(a => a.is_asset);
+  const liabilities = activeAccounts.filter(a => a.is_liability);
 
   const totalAssetBalance = assets.reduce((sum, a) => sum + (a.balance || 0), 0);
   const totalLiabilityBalance = liabilities.reduce((sum, a) => sum + (a.balance || 0), 0);
 
   return (
-    <>
+    <div className="accounts-page-container" style={{ width: "100%", animation: "rise 0.3s ease both" }}>
+      <div className="subpage-pill-strip" role="navigation" aria-label="Bank views">
+        <NavLink to="/accounts" className="subpage-pill-link">
+          Accounts
+        </NavLink>
+        <NavLink to="/statements" className="subpage-pill-link">
+          Statements Vault
+        </NavLink>
+      </div>
+
       <PageHeader
         title="Accounts"
         subtitle={
@@ -1034,7 +1570,9 @@ export default function AccountsPage() {
             Manage your bank accounts, credit cards, and wallets.
             <span style={{ opacity: 0.4, margin: "0 6px" }}>·</span>
             <span style={{ color: "var(--ink-muted)" }}>
-              {assets.length} {assets.length === 1 ? "asset account" : "asset accounts"} · {liabilities.length} credit {liabilities.length === 1 ? "card" : "cards"}
+              {isInitialLoading
+                ? "Loading balances & cards…"
+                : `${assets.length} ${assets.length === 1 ? "asset account" : "asset accounts"} · ${liabilities.length} credit ${liabilities.length === 1 ? "card" : "cards"}${closedAccounts.length > 0 ? ` · ${closedAccounts.length} closed` : ""}`}
             </span>
           </>
         }
@@ -1089,26 +1627,61 @@ export default function AccountsPage() {
         }
       />
 
+      {isInitialLoading ? (
+        <AccountsSkeleton />
+      ) : (
+      <>
+      {/* Financial Position Metric Grid */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+          gap: 16,
+          marginBottom: 24,
+        }}
+      >
+        <MetricCard
+          label="Total Asset Balance"
+          value={formatMoney(totalAssetBalance)}
+          hint={`${assets.length} active asset accounts`}
+          valueColor="var(--accent-teal)"
+        />
+        <MetricCard
+          label="Credit Liabilities"
+          value={formatMoney(totalLiabilityBalance)}
+          hint={`${liabilities.length} credit obligations`}
+          valueColor="var(--accent-orange)"
+        />
+        <MetricCard
+          label="Net Liquid Position"
+          value={formatMoney(totalAssetBalance - totalLiabilityBalance)}
+          hint="Liquid assets minus credit obligations"
+          valueColor={totalAssetBalance - totalLiabilityBalance >= 0 ? "var(--accent-teal)" : "var(--accent-orange)"}
+          variant="hero"
+        />
+      </div>
+
       {/* Assets Section */}
-      <div className="section table-wrap">
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+      <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
           <div>
-            <h2 style={{ margin: 0 }}>Bank Accounts & Assets</h2>
-            <div style={{ fontSize: "0.82rem", color: "var(--ink-muted)", marginTop: 2 }}>
+            <h2 className="card-title">Bank Accounts & Assets</h2>
+            <div className="card-subtitle">
               {assets.length} {assets.length === 1 ? "account" : "accounts"}
             </div>
           </div>
           <div style={{ textAlign: "right" }}>
             <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 600 }}>Total Balance</div>
-            <div className={`tx-amount ${totalAssetBalance >= 0 ? "credit" : "debit"}`} style={{ fontWeight: 700, fontSize: "1.1rem" }}>
+            <div className={`tx-amount ${totalAssetBalance >= 0 ? "credit" : "debit"}`} style={{ fontWeight: 700, fontSize: "1.15rem" }}>
               {formatMoney(totalAssetBalance)}
             </div>
           </div>
         </div>
 
-        {/* Desktop Table View (>= 768px) */}
-        <div className="tx-table-desktop">
-          <table style={{ marginTop: 8 }}>
+        {/* Desktop Table View (>= 768px) with internal scrolling and sticky headers */}
+        <SurfaceCard padding="none" style={{ overflow: "hidden" }}>
+        <div className="tx-table-desktop table-scroll-container table-scroll-with-metrics">
+          <table>
             <thead>
               <tr>
                 <th>Account</th>
@@ -1143,9 +1716,26 @@ export default function AccountsPage() {
                       </Link>
                     </td>
                     <td>
-                      <span className="badge" style={{ fontWeight: 500, textTransform: "none", fontSize: "0.78rem" }}>
-                        {formatAccountType(a.account_type)}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span className="badge" style={{ fontWeight: 500, textTransform: "none", fontSize: "0.78rem" }}>
+                          {formatAccountType(a.account_type)}
+                        </span>
+                        {(a.resolved_cash_role || a.cash_role) === "savings" && (
+                          <span
+                            className="badge"
+                            style={{
+                              fontWeight: 600,
+                              textTransform: "none",
+                              fontSize: "0.72rem",
+                              background: "var(--credit-soft)",
+                              color: "var(--credit)",
+                              borderColor: "rgba(22, 163, 74, 0.24)",
+                            }}
+                          >
+                            Savings Reserve
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -1187,7 +1777,7 @@ export default function AccountsPage() {
         </div>
 
         {/* Mobile Card Layout (< 768px) */}
-        <div className="tx-cards-mobile" style={{ marginTop: 8 }}>
+        <div className="tx-cards-mobile" style={{ marginTop: 0 }}>
           {assets.map(a => {
             const maskedNum = a.account_number_masked ? formatMaskedNumber(a.account_number_masked) : null;
             const upiList = a.upi_identifier_masked ? a.upi_identifier_masked.split(",").map(s => s.trim()).filter(Boolean) : [];
@@ -1223,9 +1813,25 @@ export default function AccountsPage() {
                   </Link>
                 </div>
                 <div className="tx-card-footer" style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
-                  <span className="badge" style={{ textTransform: "none", fontSize: "0.78rem" }}>
-                    {formatAccountType(a.account_type)}
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span className="badge" style={{ textTransform: "none", fontSize: "0.78rem" }}>
+                      {formatAccountType(a.account_type)}
+                    </span>
+                    {(a.resolved_cash_role || a.cash_role) === "savings" && (
+                      <span
+                        className="badge"
+                        style={{
+                          textTransform: "none",
+                          fontSize: "0.72rem",
+                          fontWeight: 600,
+                          background: "var(--credit-soft)",
+                          color: "var(--credit)",
+                        }}
+                      >
+                        Savings Reserve
+                      </span>
+                    )}
+                  </div>
                   <div className="tx-card-actions">
                     <button className="btn quiet icon-btn" type="button" title="Edit Account" aria-label={`Edit ${a.name}`} onClick={() => { setEditingAccount(a); setModalOpen(true); }} style={{ width: 34, height: 34 }}>
                       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
@@ -1240,30 +1846,54 @@ export default function AccountsPage() {
           })}
           {assets.length === 0 && <div className="empty" style={{ padding: 16 }}>No assets recorded.</div>}
         </div>
-      </div>
+        </SurfaceCard>
+      </SurfaceCard>
 
-      {/* Credit Cards & Liabilities Section */}
-      <div className="section" style={{ marginTop: 32 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+      {/* Credit Cards & Liabilities Section (lazy-mounted when near viewport) */}
+      <LazyVisibleSection fallback={<CreditCardsSectionSkeleton />} rootMargin="200px 0px">
+      <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
           <div>
-            <h2 style={{ margin: 0 }}>Credit Cards & Liabilities</h2>
-            <div style={{ fontSize: "0.82rem", color: "var(--ink-muted)", marginTop: 2 }}>
+            <h2 className="card-title">Credit Cards & Liabilities</h2>
+            <div className="card-subtitle">
               {liabilities.length} {liabilities.length === 1 ? "card" : "cards"}
             </div>
           </div>
-          <div style={{ textAlign: "right" }}>
-            <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 600 }}>Total Outstanding</div>
-            <div className="tx-amount debit" style={{ fontWeight: 700, fontSize: "1.1rem" }}>
-              {formatMoney(totalLiabilityBalance)}
+          <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+            {liabilities.length > 0 && (
+              <button
+                type="button"
+                className="btn quiet"
+                onClick={handleSyncCardCycles}
+                disabled={syncingCards}
+                style={{
+                  fontSize: "0.8rem",
+                  padding: "5px 12px",
+                  height: 32,
+                  border: "1px solid var(--line)",
+                  background: "var(--surface)",
+                  borderRadius: "var(--radius-sm)",
+                }}
+                title="Populate billing cycles, statement release dates, and last payment dates from statements and reconciled payments"
+              >
+                {syncingCards ? "Syncing..." : "Sync Card Cycles"}
+              </button>
+            )}
+            <div style={{ textAlign: "right" }}>
+              <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 600 }}>Total Outstanding</div>
+              <div className="tx-amount debit" style={{ fontWeight: 700, fontSize: "1.15rem" }}>
+                {formatMoney(totalLiabilityBalance)}
+              </div>
             </div>
           </div>
         </div>
 
-        <div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {liabilities.map((acc) => (
             <CreditCardAccountItem
               key={acc.id}
               account={acc}
+              statementRefreshKey={statementRefreshKey}
               onEdit={() => {
                 setEditingAccount(acc);
                 setModalOpen(true);
@@ -1284,12 +1914,156 @@ export default function AccountsPage() {
             />
           ))}
           {liabilities.length === 0 && (
-            <div className="empty" style={{ padding: 24, background: "var(--surface)", border: "1px solid var(--line)", borderRadius: "var(--radius-md)" }}>
-              No liabilities or credit cards recorded.
-            </div>
+            <EmptyState
+              title="No Credit Cards"
+              description="No liabilities or credit cards recorded."
+            />
           )}
         </div>
-      </div>
+      </SurfaceCard>
+      </LazyVisibleSection>
+
+      {closedAccounts.length > 0 && (
+        <LazyVisibleSection fallback={<ClosedAccountsSectionSkeleton />} rootMargin="160px 0px">
+        <SurfaceCard variant="standard" padding="md" style={{ marginBottom: 24, opacity: 0.9 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
+            <div>
+              <h2 className="card-title">Closed Accounts</h2>
+              <div className="card-subtitle">
+                Historical transactions preserved; excluded from active balances and net worth.
+              </div>
+            </div>
+            <span className="badge" style={{ fontWeight: 600, fontSize: "0.75rem", color: "var(--ink-muted)" }}>
+              {closedAccounts.length} closed
+            </span>
+          </div>
+
+          <SurfaceCard padding="none" style={{ overflow: "hidden" }}>
+            <div className="tx-table-desktop">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th>Type</th>
+                    <th>Identifier</th>
+                    <th>Status</th>
+                    <th className="num">Last Ledger Balance</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {closedAccounts.map(a => {
+                    const maskedNum = a.account_number_masked ? formatMaskedNumber(a.account_number_masked) : null;
+                    return (
+                      <tr key={a.id}>
+                        <td style={{ fontWeight: 600 }}>
+                          <Link
+                            to={`/transactions?account=${encodeURIComponent(a.name)}`}
+                            style={{ textDecoration: "none", color: "inherit", display: "inline-flex", alignItems: "center", gap: 4 }}
+                            title={`View historical transactions for ${a.name}`}
+                          >
+                            <AccountBadge
+                              accountName={a.name}
+                              accountType={a.account_type}
+                              accountNumberMasked={a.account_number_masked}
+                              cardLast4={a.card_last4}
+                              logoSize={22}
+                              showIdentifiers={false}
+                            />
+                            <span style={{ fontSize: "0.75rem", opacity: 0.5 }}>↗</span>
+                          </Link>
+                        </td>
+                        <td>
+                          <span className="badge" style={{ fontWeight: 500, textTransform: "none", fontSize: "0.78rem" }}>
+                            {formatAccountType(a.account_type)}
+                          </span>
+                        </td>
+                        <td>
+                          <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: "0.84rem", color: "var(--ink-muted)" }}>
+                            {maskedNum || (a.card_last4 ? `•••• ${a.card_last4}` : "—")}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className="badge"
+                            style={{
+                              fontWeight: 600,
+                              fontSize: "0.74rem",
+                              background: "var(--surface-muted)",
+                              color: "var(--ink-muted)",
+                              border: "1px solid var(--border)",
+                            }}
+                          >
+                            Closed
+                          </span>
+                        </td>
+                        <td className="num">
+                          <span style={{ color: "var(--ink-muted)", fontWeight: 500 }}>
+                            {formatMoney(a.balance, a.currency)}
+                          </span>
+                        </td>
+                        <td className="row-actions">
+                          <button
+                            className="btn quiet"
+                            type="button"
+                            style={{ height: 28, padding: "0 10px", fontSize: "0.76rem" }}
+                            onClick={() => void handleSave({ ...a, status: "active" })}
+                            title={`Reopen ${a.name}`}
+                          >
+                            Reopen
+                          </button>
+                          <button className="icon-action" type="button" title="Edit Account" aria-label={`Edit ${a.name}`} onClick={() => { setEditingAccount(a); setModalOpen(true); }}>
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="tx-cards-mobile" style={{ marginTop: 0 }}>
+              {closedAccounts.map(a => {
+                const maskedNum = a.account_number_masked ? formatMaskedNumber(a.account_number_masked) : null;
+                return (
+                  <article key={a.id} className="tx-card">
+                    <div className="tx-card-header">
+                      <div>
+                        <Link to={`/transactions?account=${encodeURIComponent(a.name)}`} style={{ textDecoration: "none", color: "inherit" }}>
+                          <AccountBadge
+                            accountName={a.name}
+                            accountType={a.account_type}
+                            accountNumberMasked={a.account_number_masked}
+                            cardLast4={a.card_last4}
+                            logoSize={22}
+                            showIdentifiers={false}
+                          />
+                        </Link>
+                        <div style={{ color: "var(--ink-muted)", fontSize: "0.78rem", marginTop: 4 }}>
+                          {maskedNum || (a.card_last4 ? `•••• ${a.card_last4}` : "No identifiers")}
+                        </div>
+                      </div>
+                      <span className="badge" style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>Closed</span>
+                    </div>
+                    <div className="tx-card-footer" style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
+                      <span style={{ color: "var(--ink-muted)", fontSize: "0.82rem" }}>{formatMoney(a.balance, a.currency)}</span>
+                      <div className="tx-card-actions">
+                        <button className="btn quiet" type="button" style={{ height: 30, padding: "0 10px", fontSize: "0.76rem" }} onClick={() => void handleSave({ ...a, status: "active" })}>
+                          Reopen
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </SurfaceCard>
+        </SurfaceCard>
+        </LazyVisibleSection>
+      )}
+      </>
+      )}
 
       <AccountModal
         open={modalOpen}
@@ -1355,35 +2129,50 @@ export default function AccountsPage() {
         </div>
       )}
 
-      <StatementDetailModal
-        open={statementDetailOpen}
-        statement={selectedStatement}
-        onClose={() => setStatementDetailOpen(false)}
-        onStatementUpdated={(updated) => {
-          setSelectedStatement(updated);
-        }}
-      />
+      <Suspense fallback={null}>
+        {statementDetailOpen && (
+          <StatementDetailModal
+            open={statementDetailOpen}
+            statement={selectedStatement}
+            onClose={() => setStatementDetailOpen(false)}
+            onStatementUpdated={(updated) => {
+              if (updated.status === "NOT_A_STATEMENT") {
+                setSelectedStatement(null);
+                setStatementRefreshKey((k) => k + 1);
+                void loadData();
+                return;
+              }
+              setSelectedStatement(updated);
+              setStatementRefreshKey((k) => k + 1);
+            }}
+          />
+        )}
 
-      <PasswordProfileModal
-        open={passwordProfileOpen}
-        account={passwordProfileAccount}
-        onClose={() => setPasswordProfileOpen(false)}
-        onSaved={() => {
-          showToast("Password profile updated", "success");
-        }}
-      />
+        {passwordProfileOpen && (
+          <PasswordProfileModal
+            open={passwordProfileOpen}
+            account={passwordProfileAccount}
+            onClose={() => setPasswordProfileOpen(false)}
+            onSaved={() => {
+              showToast("Password profile updated", "success");
+            }}
+          />
+        )}
 
-      <UploadStatementModal
-        open={uploadOpen}
-        accounts={accounts}
-        defaultAccountId={uploadAccount?.id}
-        onClose={() => setUploadOpen(false)}
-        onUploaded={(stmt) => {
-          setSelectedStatement(stmt);
-          setStatementDetailOpen(true);
-        }}
-      />
-    </>
+        {uploadOpen && (
+          <UploadStatementModal
+            open={uploadOpen}
+            accounts={accounts}
+            defaultAccountId={uploadAccount?.id}
+            onClose={() => setUploadOpen(false)}
+            onUploaded={(stmt) => {
+              setSelectedStatement(stmt);
+              setStatementDetailOpen(true);
+            }}
+          />
+        )}
+      </Suspense>
+    </div>
   );
 }
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -25,11 +25,13 @@ from sqlalchemy.orm import Session
 from mymonee.config import get_settings
 from mymonee.db.models import Category, Email, Subcategory, Transaction, new_id
 from mymonee.db.session import init_engine
-from mymonee.services.transactions import classify_transaction, mark_reimbursed
+from mymonee.services.transactions import classify_transaction
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ingest SC Caratlane debit and reconcile with Alex")
+    parser = argparse.ArgumentParser(
+        description="Ingest SC Caratlane debit and reconcile with Alex"
+    )
     parser.add_argument("--apply", action="store_true", help="Apply changes to database")
     parser.add_argument("--dry-run", action="store_true", help="Dry run without committing changes")
     args = parser.parse_args()
@@ -44,7 +46,6 @@ def main() -> None:
 
     email_id = "19c1eeb389524609"
     alex_credit_id = "6306ce84-546a-414b-b16a-40e011741d14"
-    sc_account_id = "5871bacf-59ef-4333-8f61-a62baa11b19b"
 
     with Session(engine) as session:
         # Find Transfers -> Alex
@@ -67,10 +68,14 @@ def main() -> None:
             sys.exit(1)
 
         print(f"Found source email: {email.subject} ({email.received_at})")
-        print(f"Found credit transaction: [{alex_credit.id}] {alex_credit.amount} {alex_credit.currency}")
+        print(
+            f"Found credit transaction: [{alex_credit.id}] {alex_credit.amount} {alex_credit.currency}"
+        )
 
         # Check if tx already exists for this email
-        existing_tx = session.scalar(select(Transaction).where(Transaction.source_email_id == email_id))
+        existing_tx = session.scalar(
+            select(Transaction).where(Transaction.source_email_id == email_id)
+        )
         if existing_tx:
             print(f"Transaction already exists for email {email_id}: [{existing_tx.id}]")
             tx = existing_tx
@@ -79,7 +84,7 @@ def main() -> None:
                 id=new_id(),
                 source_email_id=email_id,
                 account="Standard Chartered",
-                transaction_date=datetime(2026, 2, 2, 15, 13, 49, tzinfo=timezone.utc),
+                transaction_date=datetime(2026, 2, 2, 15, 13, 49, tzinfo=UTC),
                 amount=Decimal("55000.00"),
                 currency="INR",
                 direction="debit",
@@ -107,9 +112,15 @@ def main() -> None:
 
         if args.dry_run:
             print("\n[DRY RUN] Would:")
-            print("  - Create/Update 55,000 INR Caratlane debit transaction from Standard Chartered UPI alert")
-            print("  - Mark Caratlane debit as reimbursed (excludes_from_spending=True, needs_review=False)")
-            print("  - Classify 55,000 INR credit as Transfers -> Alex (is_transfer=True, excludes_from_spending=True, needs_review=False)")
+            print(
+                "  - Create/Update 55,000 INR Caratlane debit transaction from Standard Chartered UPI alert"
+            )
+            print(
+                "  - Mark Caratlane debit as reimbursed (excludes_from_spending=True, needs_review=False)"
+            )
+            print(
+                "  - Classify 55,000 INR credit as Transfers -> Alex (is_transfer=True, excludes_from_spending=True, needs_review=False)"
+            )
             print("Run with --apply to commit.")
             return
 

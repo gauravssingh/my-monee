@@ -29,6 +29,18 @@ interface BackupItem {
   note?: string | null;
 }
 
+interface RollingBackupStatus {
+  enabled: boolean;
+  interval_minutes: number;
+  filename: string;
+  path: string;
+  exists: boolean;
+  size_bytes: number;
+  updated_at: string | null;
+  integrity_verified: boolean;
+  live_db_glob: string;
+}
+
 function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";
   const k = 1024;
@@ -40,7 +52,9 @@ function formatBytes(bytes: number): string {
 export default function DataStorageSettings({ status, onShowToast }: DataStorageSettingsProps) {
   const [health, setHealth] = useState<DBHealth | null>(null);
   const [backups, setBackups] = useState<BackupItem[]>([]);
+  const [rollingBackup, setRollingBackup] = useState<RollingBackupStatus | null>(null);
   const [loadingBackups, setLoadingBackups] = useState(true);
+  const [refreshingRolling, setRefreshingRolling] = useState(false);
   const [vacuuming, setVacuuming] = useState(false);
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [restoringFilename, setRestoringFilename] = useState<string | null>(null);
@@ -51,6 +65,10 @@ export default function DataStorageSettings({ status, onShowToast }: DataStorage
     api.dbHealth()
       .then(setHealth)
       .catch((err) => console.error("Failed to load DB health:", err));
+
+    api.getRollingBackup()
+      .then(setRollingBackup)
+      .catch((err) => console.error("Failed to load rolling snapshot:", err));
 
     api.listBackups()
       .then(setBackups)
@@ -80,6 +98,19 @@ export default function DataStorageSettings({ status, onShowToast }: DataStorage
       onShowToast(`Optimization failed: ${err.message || "Unknown error"}`, "error");
     } finally {
       setVacuuming(false);
+    }
+  };
+
+  const handleRefreshRolling = async () => {
+    setRefreshingRolling(true);
+    try {
+      const updated = await api.refreshRollingBackup();
+      setRollingBackup(updated);
+      onShowToast("Rolling SQLite snapshot refreshed and verified!", "success");
+    } catch (err: any) {
+      onShowToast(`Failed to refresh snapshot: ${err.message || "Unknown error"}`, "error");
+    } finally {
+      setRefreshingRolling(false);
     }
   };
 
@@ -222,6 +253,64 @@ export default function DataStorageSettings({ status, onShowToast }: DataStorage
         <p style={{ color: "var(--ink-muted)", fontSize: "0.86rem", margin: "0 0 16px 0" }}>
           Consistent online SQLite snapshots created safely without locking active database writes.
         </p>
+
+        {rollingBackup && (
+          <div
+            style={{
+              padding: "12px 14px",
+              marginBottom: 16,
+              background: "var(--surface-muted, rgba(120, 120, 128, 0.06))",
+              border: "1px solid var(--line)",
+              borderRadius: "var(--radius-sm)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+                  Rolling Snapshot ({rollingBackup.filename})
+                </span>
+                <span className={`badge ${rollingBackup.exists && rollingBackup.integrity_verified ? "ok" : "warn"}`} style={{ fontSize: "0.70rem" }}>
+                  {rollingBackup.exists && rollingBackup.integrity_verified ? "Verified · Restic-Safe" : "Not Created Yet"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn quiet"
+                disabled={refreshingRolling}
+                onClick={() => void handleRefreshRolling()}
+                style={{ fontSize: "0.80rem", padding: "5px 10px", height: "auto" }}
+              >
+                {refreshingRolling ? "Refreshing…" : "Refresh Snapshot"}
+              </button>
+            </div>
+
+            <div style={{ fontSize: "0.80rem", color: "var(--ink-muted)" }}>
+              {rollingBackup.enabled
+                ? `Atomically refreshed every ${Math.round(rollingBackup.interval_minutes / 60 * 10) / 10}h via sqlite3.backup(). `
+                : "Auto-refresh paused in config. "}
+              {rollingBackup.exists && rollingBackup.updated_at
+                ? `Last updated ${new Date(rollingBackup.updated_at).toLocaleString()} (${formatBytes(rollingBackup.size_bytes)}). `
+                : ""}
+              Point Restic at this snapshot + statements/ and exclude live WAL files.
+            </div>
+
+            <div className="settings-path-box">
+              <code className="settings-path-code" title={rollingBackup.path}>
+                {rollingBackup.path}
+              </code>
+              <button
+                type="button"
+                className="copy-btn"
+                onClick={() => copyText(rollingBackup.path, "Rolling snapshot path")}
+              >
+                Copy
+              </button>
+            </div>
+          </div>
+        )}
 
         {loadingBackups ? (
           <div style={{ padding: 20, textAlign: "center", color: "var(--ink-muted)" }}>Loading backup snapshots…</div>
@@ -366,14 +455,16 @@ export default function DataStorageSettings({ status, onShowToast }: DataStorage
           </p>
         </div>
 
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <div className="settings-row-label">Data Directory</div>
-            <div className="settings-row-desc">Application data and backup snapshots folder.</div>
-          </div>
-          <div className="settings-row-value">
-            <div className="mono-copy-group">
-              <span className="mono">{status.app.data_dir}</span>
+        <div className="settings-path-list">
+          <div className="settings-path-item">
+            <div className="settings-row-info">
+              <div className="settings-row-label">Data Directory</div>
+              <div className="settings-row-desc">Application data and backup snapshots folder.</div>
+            </div>
+            <div className="settings-path-box">
+              <code className="settings-path-code" title={status.app.data_dir}>
+                {status.app.data_dir}
+              </code>
               <button
                 type="button"
                 className="copy-btn"
@@ -383,16 +474,16 @@ export default function DataStorageSettings({ status, onShowToast }: DataStorage
               </button>
             </div>
           </div>
-        </div>
 
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <div className="settings-row-label">Database File</div>
-            <div className="settings-row-desc">Primary SQLite database ledger file path.</div>
-          </div>
-          <div className="settings-row-value">
-            <div className="mono-copy-group">
-              <span className="mono">{status.app.database_path}</span>
+          <div className="settings-path-item">
+            <div className="settings-row-info">
+              <div className="settings-row-label">Database File</div>
+              <div className="settings-row-desc">Primary SQLite database ledger file path.</div>
+            </div>
+            <div className="settings-path-box">
+              <code className="settings-path-code" title={status.app.database_path}>
+                {status.app.database_path}
+              </code>
               <button
                 type="button"
                 className="copy-btn"

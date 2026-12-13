@@ -25,11 +25,14 @@ export default function AccountBadge({
 }: AccountBadgeProps) {
   const info = getAccountBrandInfo(accountName, accountType, cardLast4, accountNumberMasked);
 
+  const inlineMaskMatch = /\((?:[*X]*(\d{4}))\)\s*$/i.exec(accountName || "");
   const identifier = cardLast4
     ? `•••• ${cardLast4}`
     : accountNumberMasked
       ? `•••• ${accountNumberMasked.slice(-4)}`
-      : null;
+      : inlineMaskMatch
+        ? `•••• ${inlineMaskMatch[1]}`
+        : null;
 
   return (
     <div

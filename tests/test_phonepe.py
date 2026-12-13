@@ -1,6 +1,6 @@
 """Unit tests for PhonePe dedicated parser."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from mymonee.parsers.base import EmailContext
@@ -26,7 +26,7 @@ Hi Jane
         thread_id="th123",
         sender="PhonePe <noreply@phonepe.com>",
         subject="Payment for Telangana E Challan E-Challan of ₹ 2073.54 is successful",
-        received_at=datetime(2026, 1, 13, 8, 4, 27, tzinfo=timezone.utc),
+        received_at=datetime(2026, 1, 13, 8, 4, 27, tzinfo=UTC),
         body_text=body,
     )
     assert parser.can_parse(ctx) >= 0.90
@@ -57,13 +57,13 @@ Provider : Bhagyanagar Gas Limited
         thread_id="th124",
         sender="PhonePe <noreply@phonepe.com>",
         subject="Payment for Bhagyanagar Gas Limited Gas of ₹ 1440 is successful",
-        received_at=datetime(2026, 6, 1, 11, 48, 46, tzinfo=timezone.utc),
+        received_at=datetime(2026, 6, 1, 11, 48, 46, tzinfo=UTC),
         body_text=body,
     )
     results = parser.parse(ctx)
     assert len(results) == 1
     tx = results[0]
-    assert tx.amount == Decimal("1440")
+    assert tx.amount == Decimal(1440)
     assert tx.merchant_raw == "Bhagyanagar Gas Limited"
     assert tx.account == "804821"
     assert tx.reference_number == "181000000001"
@@ -77,7 +77,7 @@ def test_phonepe_autopay_reminder_ignored():
         thread_id="th125",
         sender="PhonePe <noreply@phonepe.com>",
         subject="Your AutoPay will be debited as scheduled!",
-        received_at=datetime(2026, 1, 17, 11, 23, 46, tzinfo=timezone.utc),
+        received_at=datetime(2026, 1, 17, 11, 23, 46, tzinfo=UTC),
         body_text="Your AutoPay for Apple Inc is scheduled",
     )
     results = parser.parse(ctx)

@@ -1,0 +1,1762 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MyMonee — Cashflow Runway &amp; Reserve Prototype</title>
+  <style>
+    :root {
+      --canvas: #EEF1F6;
+      --surface: #FFFFFF;
+      --surface-subtle: #F4F6FA;
+      --surface-muted: #F1F4F9;
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --ink: #111827;
+      --ink-secondary: #475569;
+      --ink-muted: #64748B;
+      --accent-navy: #1D2643;
+      --accent-navy-deep: #151C36;
+      --accent-soft: rgba(29, 38, 67, 0.08);
+      --accent-teal: #16A34A;
+      --accent-teal-soft: rgba(22, 163, 74, 0.11);
+      --accent-orange: #F97316;
+      --accent-orange-soft: rgba(249, 115, 22, 0.12);
+      --credit: #16A34A;
+      --credit-soft: rgba(22, 163, 74, 0.10);
+      --debit: #DC2626;
+      --debit-soft: rgba(220, 38, 38, 0.09);
+      --warn: #B45309;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --info: #2563EB;
+      --info-soft: rgba(37, 99, 235, 0.10);
+      --shadow-card: 0 2px 10px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-xl: 18px;
+      --radius-card: 20px;
+      --radius-pill: 9999px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Top App Shell Navigation (Restrained MyMonee Style) */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      font-size: 1.05rem;
+      color: var(--ink);
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: var(--accent-navy);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.85rem;
+      font-weight: 800;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface-subtle);
+      padding: 3px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      max-width: 100%;
+      overflow-x: auto;
+    }
+    .nav-link {
+      padding: 5px 12px;
+      border-radius: 7px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      cursor: default;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .nav-link.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+    .proto-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-soft);
+      color: var(--accent-navy);
+      font-size: 0.74rem;
+      font-weight: 700;
+      max-width: 100%;
+    }
+
+    /* Main Container */
+    .shell {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+    @media (max-width: 680px) {
+      .topbar { position: static; }
+      .topbar-inner { padding: 10px 14px; gap: 8px; }
+      .shell { padding: 14px 12px 36px; }
+    }
+
+    /* Scenario Sandbox Bar (Prototype-only helper to test assumptions cleanly) */
+    .sandbox-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 14px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow-card);
+    }
+    .sandbox-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--ink-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .sandbox-controls {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.75rem;
+      color: var(--ink-secondary);
+      font-weight: 600;
+    }
+    .seg {
+      display: inline-flex;
+      flex-wrap: wrap;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 2px;
+      gap: 2px;
+      max-width: 100%;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 0.72rem;
+      font-weight: 650;
+      padding: 4px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+    }
+    .seg button:hover { color: var(--ink); }
+    .seg button.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    /* 3-Column Fold-Style Desktop Bento Grid */
+    .fold-bento-grid {
+      display: grid;
+      grid-template-columns: 296px minmax(0, 1fr) 332px;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 1200px) {
+      .fold-bento-grid { grid-template-columns: 272px minmax(0, 1fr); }
+      .fold-bento-right { grid-column: 1 / -1; }
+    }
+    @media (max-width: 880px) {
+      .fold-bento-grid { grid-template-columns: minmax(0, 1fr); }
+      .fold-bento-center { order: 1; }
+      .fold-bento-right { order: 2; }
+      .fold-bento-left { order: 3; }
+    }
+    .fold-bento-left, .fold-bento-center, .fold-bento-right { min-width: 0; }
+    .fold-bento-center { display: flex; flex-direction: column; gap: 15px; }
+
+    /* Left Column: Dark Navy Calendar + Upcoming */
+    .recurring-bento-card {
+      border-radius: var(--radius-card);
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-card);
+    }
+    .recurring-cal-dark {
+      background: linear-gradient(165deg, #1E2747 0%, #151C36 100%);
+      color: #F8FAFC;
+      padding: 18px 18px 14px;
+    }
+    .cal-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .cal-title {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(248, 250, 252, 0.78);
+    }
+    .cal-month-pill {
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #FFFFFF;
+    }
+    .cal-weekdays {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      text-align: center;
+      font-size: 0.68rem;
+      font-weight: 600;
+      color: rgba(248, 250, 252, 0.48);
+      margin-bottom: 6px;
+    }
+    .cal-days {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 3px;
+    }
+    .cal-day {
+      position: relative;
+      height: 33px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: rgba(248, 250, 252, 0.86);
+      font-size: 0.76rem;
+      font-weight: 600;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: background 0.12s ease;
+    }
+    .cal-day:hover:not(.empty) { background: rgba(255, 255, 255, 0.1); }
+    .cal-day.today {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.45);
+      color: #FFFFFF;
+      font-weight: 800;
+    }
+    .cal-day.selected {
+      background: #FFFFFF;
+      color: #151C36;
+      font-weight: 800;
+    }
+    .cal-day.empty { cursor: default; }
+    .cal-dots {
+      display: flex;
+      gap: 2.5px;
+      position: absolute;
+      bottom: 3px;
+    }
+    .cal-dot {
+      width: 4.5px;
+      height: 4.5px;
+      border-radius: 50%;
+    }
+    .cal-dot.paid { background: #4ADE80; }
+    .cal-dot.due { background: #FBBF24; }
+    .cal-dot.stmt { background: #60A5FA; }
+    .cal-dot.salary { background: #34D399; box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.35); }
+
+    .cal-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 0.66rem;
+      color: rgba(248, 250, 252, 0.7);
+    }
+    .cal-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+    .cal-reset-bar {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 0.72rem;
+      color: rgba(248, 250, 252, 0.9);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .cal-day-detail {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.5);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 0.72rem;
+      color: #F8FAFC;
+    }
+
+    .cal-list-section { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+    .cal-group-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.72rem;
+      font-weight: 750;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+    .cal-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 11px;
+      background: var(--surface-subtle);
+      margin-bottom: 6px;
+      font-size: 0.79rem;
+    }
+    .cal-item:last-child { margin-bottom: 0; }
+    .cal-item-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .cal-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      line-height: 1;
+    }
+    .cal-badge.stmt { background: var(--info-soft); border-color: rgba(37, 99, 235, 0.25); color: var(--info); }
+    .cal-badge.sal { background: var(--credit-soft); border-color: rgba(22, 163, 74, 0.25); color: var(--credit); }
+    .cal-badge-num { font-size: 0.75rem; font-weight: 800; }
+    .cal-badge-mon { font-size: 0.56rem; font-weight: 700; text-transform: uppercase; color: var(--ink-muted); }
+    .cal-item-name { font-weight: 650; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cal-item-sub { font-size: 0.69rem; color: var(--ink-muted); }
+    .cal-item-amt { font-weight: 750; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+    /* Center Column */
+    .greeting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 2px 2px 0;
+    }
+    .greeting-eyebrow {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+    .greeting-date {
+      margin: 2px 0 0;
+      font-size: 1.04rem;
+      font-weight: 750;
+      letter-spacing: 0.01em;
+      text-transform: uppercase;
+    }
+    .audit-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: var(--radius-pill);
+      background: var(--warn-soft);
+      border: 1px solid rgba(180, 83, 9, 0.22);
+      color: var(--warn);
+      font-size: 0.72rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    /* 3-Up KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 680px) { .kpi-grid { grid-template-columns: minmax(0, 1fr); } }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .kpi-card.primary-runway {
+      border-color: rgba(29, 38, 67, 0.22);
+    }
+    .kpi-card.savings-card {
+      background: linear-gradient(180deg, #FFFFFF 0%, #F7FBF8 100%);
+      border-color: rgba(22, 163, 74, 0.24);
+    }
+    .kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .kpi-label {
+      font-size: 0.7rem;
+      font-weight: 750;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+    .kpi-badge {
+      font-size: 0.66rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+    .kpi-badge.green { background: var(--credit-soft); color: var(--credit); }
+    .kpi-badge.navy { background: var(--accent-soft); color: var(--accent-navy); }
+    .kpi-badge.amber { background: var(--warn-soft); color: var(--warn); }
+    .kpi-value {
+      font-size: clamp(1.32rem, 1.8vw, 1.68rem);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      margin: 2px 0;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+    .kpi-value.green { color: var(--credit); }
+    .kpi-value.red { color: var(--debit); }
+    .kpi-sub {
+      font-size: 0.74rem;
+      color: var(--ink-secondary);
+      line-height: 1.35;
+    }
+    .mini-switch {
+      display: inline-flex;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 1.5px;
+    }
+    .mini-switch button {
+      border: none;
+      background: transparent;
+      font-size: 0.64rem;
+      font-weight: 700;
+      color: var(--ink-muted);
+      padding: 2px 6px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .mini-switch button.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    /* Balance Hero / Cashflow Runway Card */
+    .hero-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .hero-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.72rem;
+      font-weight: 750;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+    .rupee-dot {
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.64rem;
+      font-weight: 800;
+      color: var(--ink-secondary);
+    }
+    .hero-headline-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .hero-big {
+      font-size: clamp(1.55rem, 2.2vw, 2.15rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.08;
+    }
+    .hero-caption {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    /* Waterline Segmented Bar */
+    .waterline-wrap { display: flex; flex-direction: column; gap: 8px; }
+    .waterline-track {
+      display: flex;
+      width: 100%;
+      height: 13px;
+      border-radius: var(--radius-pill);
+      background: var(--surface-subtle);
+      overflow: hidden;
+      gap: 2px;
+      padding: 1.5px;
+      border: 1px solid var(--border);
+    }
+    .wl-seg {
+      height: 100%;
+      transition: width 0.25s ease;
+      position: relative;
+    }
+    .wl-seg:first-child { border-radius: 9999px 0 0 9999px; }
+    .wl-seg:last-child { border-radius: 0 9999px 9999px 0; }
+    .wl-paid { background: #94A3B8; }
+    .wl-due { background: var(--accent-navy); }
+    .wl-hold { background: #D97706; }
+    .wl-free { background: var(--accent-teal); }
+    .wl-deficit { background: var(--debit); }
+
+    .waterline-legend {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      font-size: 0.72rem;
+    }
+    @media (max-width: 680px) { .waterline-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .wl-leg-item {
+      padding: 6px 8px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .wl-leg-top { display: flex; align-items: center; gap: 5px; font-size: 0.67rem; color: var(--ink-muted); font-weight: 650; }
+    .wl-swatch { width: 8px; height: 8px; border-radius: 3px; flex-shrink: 0; }
+    .wl-leg-val { font-weight: 750; color: var(--ink); font-variant-numeric: tabular-nums; font-size: 0.8rem; }
+
+    /* Card Cash-Impact Router */
+    .router-box {
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .router-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .router-title {
+      font-size: 0.7rem;
+      font-weight: 750;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+    .swipe-date-picker {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.71rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+    .router-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 1fr);
+      gap: 10px;
+      align-items: center;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+    }
+    .router-card-name { font-weight: 700; font-size: 0.82rem; color: var(--ink); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .router-cycle { font-size: 0.71rem; color: var(--ink-muted); margin-top: 2px; }
+    .router-amt { text-align: right; font-weight: 800; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+    .router-amt-sub { font-size: 0.67rem; font-weight: 600; color: var(--ink-muted); text-align: right; }
+    .route-pill {
+      justify-self: end;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      font-size: 0.71rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    @media (max-width: 720px) {
+      .router-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+      .router-amt, .router-amt-sub { text-align: left; }
+      .route-pill { justify-self: start; }
+    }
+    .route-pill.this-mo { background: var(--warn-soft); color: var(--warn); border: 1px solid rgba(180, 83, 9, 0.22); }
+    .route-pill.next-mo { background: var(--credit-soft); color: var(--credit); border: 1px solid rgba(22, 163, 74, 0.22); }
+    .route-pill.two-mo { background: var(--info-soft); color: var(--info); border: 1px solid rgba(37, 99, 235, 0.22); }
+    .route-pill.danger { background: var(--debit-soft); color: var(--debit); border: 1px solid rgba(220, 38, 38, 0.22); }
+
+    /* Accounts & Reserve Grouping */
+    .accounts-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 15px 18px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .accounts-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .accounts-split {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 680px) { .accounts-split { grid-template-columns: minmax(0, 1fr); } }
+    .acc-bucket {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .acc-bucket.savings {
+      background: #F6FBF7;
+      border-color: rgba(22, 163, 74, 0.24);
+    }
+    .acc-bucket-role {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.67rem;
+      font-weight: 750;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+    .acc-bucket-name {
+      font-weight: 700;
+      font-size: 0.88rem;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .acc-logo {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.68rem;
+      font-weight: 800;
+      color: #fff;
+    }
+    .acc-bucket-bal {
+      font-size: 1.24rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+    .acc-bucket-meta {
+      font-size: 0.72rem;
+      color: var(--ink-secondary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .sim-transfer-row {
+      margin-top: 4px;
+      padding-top: 8px;
+      border-top: 1px dashed rgba(22, 163, 74, 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 0.7rem;
+      color: var(--ink-secondary);
+    }
+
+    /* Two-Month Horizon Strip */
+    .bridge-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 13px 16px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .bridge-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 0.78rem;
+    }
+    .bridge-equation {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 720px) { .bridge-equation { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .bridge-cell {
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      font-variant-numeric: tabular-nums;
+    }
+    .bridge-cell.result {
+      background: var(--accent-soft);
+      border: 1px solid rgba(29, 38, 67, 0.16);
+    }
+    .bridge-cell-lbl { font-size: 0.65rem; font-weight: 700; text-transform: uppercase; color: var(--ink-muted); letter-spacing: 0.04em; }
+    .bridge-cell-val { font-size: 0.85rem; font-weight: 800; color: var(--ink); margin-top: 2px; }
+
+    /* Right Column: Recent Transactions Feed */
+    .recent-tx-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 16px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .recent-tx-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .recent-tx-title { font-size: 0.84rem; font-weight: 750; color: var(--ink); }
+    .recent-tx-see-all { font-size: 0.74rem; font-weight: 650; color: var(--ink-muted); }
+    .recent-tx-card {
+      padding: 9px 11px;
+      border-radius: 12px;
+      background: var(--surface-subtle);
+      border: 1px solid transparent;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .recent-tx-top, .recent-tx-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .recent-tx-merchant { font-weight: 650; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .recent-tx-time { font-size: 0.68rem; color: var(--ink-muted); white-space: nowrap; }
+    .recent-tx-amount { font-weight: 750; font-size: 0.82rem; font-variant-numeric: tabular-nums; color: var(--debit); }
+    .recent-tx-amount.credit { color: var(--credit); }
+    .recent-tx-cat { font-size: 0.69rem; color: var(--ink-muted); }
+
+    /* SVG Chart styling for Spend/Net/Daily tabs */
+    .chart-box { width: 100%; height: 158px; margin-top: 4px; }
+    .proto-footer-note {
+      margin-top: 18px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.76rem;
+      color: var(--ink-secondary);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">M</span>
+        <span>MyMonee</span>
+      </div>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <span class="nav-link active">Overview</span>
+        <span class="nav-link">Transactions</span>
+        <span class="nav-link">Recurring</span>
+        <span class="nav-link">Accounts</span>
+        <span class="nav-link">Settings</span>
+      </nav>
+      <div class="proto-pill">
+        <span>HTML Prototype · Live Dec 6 Data (No DB/App Edits)</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- Interactive What-If Control Strip (Prototype Verification Controls) -->
+    <section class="sandbox-bar" aria-label="Interactive assumptions">
+      <div class="sandbox-title">
+        <span>Simulation Controls (Test Your Real Cashflow)</span>
+      </div>
+      <div class="sandbox-controls">
+        <label class="ctrl-group">
+          <span>Axis Balance:</span>
+          <span class="seg" id="ctrl-axis-bal">
+            <button type="button" class="active" data-val="adj">₹2,35,579 (Cheque-Fixed)</button>
+            <button type="button" data-val="raw">₹1,10,213 (Raw Ledger)</button>
+          </span>
+        </label>
+
+        <label class="ctrl-group">
+          <span>Magnus (₹1.78L) Bill:</span>
+          <span class="seg" id="ctrl-magnus-timing">
+            <button type="button" class="active" data-val="jan">Due in Jan (Post-Salary)</button>
+            <button type="button" data-val="dec">Paid in Dec (Pre-Salary)</button>
+          </span>
+        </label>
+
+        <label class="ctrl-group">
+          <span>Scapia Payment Habit:</span>
+          <span class="seg" id="ctrl-scapia-timing">
+            <button type="button" class="active" data-val="release">Pay on 21st (Habit)</button>
+            <button type="button" data-val="due">Hold to 8th Jan (Due Date)</button>
+          </span>
+        </label>
+      </div>
+    </section>
+
+    <div class="fold-bento-grid">
+      <!-- LEFT COLUMN: Calendar + Upcoming -->
+      <aside class="fold-bento-left">
+        <section class="recurring-bento-card">
+          <div class="recurring-cal-dark">
+            <div class="cal-top-row">
+              <span class="cal-title">Cashflow Calendar</span>
+              <span class="cal-month-pill">Dec 2026</span>
+            </div>
+            <div class="cal-weekdays">
+              <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+            </div>
+            <div class="cal-days" id="cal-grid"></div>
+            <div class="cal-legend">
+              <span class="cal-legend-item"><span class="cal-dot paid"></span>Paid</span>
+              <span class="cal-legend-item"><span class="cal-dot due"></span>Bill Due</span>
+              <span class="cal-legend-item"><span class="cal-dot stmt"></span>CC Release</span>
+              <span class="cal-legend-item"><span class="cal-dot salary"></span>Salary Reset</span>
+            </div>
+            <div class="cal-reset-bar tabular" id="cal-reset-bar"></div>
+            <div class="cal-day-detail" id="cal-day-detail">
+              Click any dotted date (1, 5, 6, 10, 11, 20, 21, 31) to inspect cashflow events.
+            </div>
+          </div>
+
+          <div class="cal-list-section">
+            <div>
+              <div class="cal-group-title">
+                <span>Upcoming Until Next Salary</span>
+                <span id="upcoming-total-lbl" class="tabular">₹84,938</span>
+              </div>
+              <div id="upcoming-list"></div>
+            </div>
+
+            <div>
+              <div class="cal-group-title">
+                <span>Statement Cutoffs</span>
+                <span>Cycle Splits</span>
+              </div>
+              <div class="cal-item">
+                <div class="cal-item-left">
+                  <div class="cal-badge stmt"><span class="cal-badge-num">10</span><span class="cal-badge-mon">Dec</span></div>
+                  <div style="min-width:0">
+                    <div class="cal-item-name">Axis Rewards Cut</div>
+                    <div class="cal-item-sub">12 Nov–10 Dec · Debits ~11th</div>
+                  </div>
+                </div>
+                <span class="cal-item-amt tabular">₹49,050</span>
+              </div>
+              <div class="cal-item">
+                <div class="cal-item-left">
+                  <div class="cal-badge stmt"><span class="cal-badge-num">20</span><span class="cal-badge-mon">Dec</span></div>
+                  <div style="min-width:0">
+                    <div class="cal-item-name">Scapia Statement Cut</div>
+                    <div class="cal-item-sub">21 Nov–20 Dec · Due ~8 Jan</div>
+                  </div>
+                </div>
+                <span class="cal-item-amt tabular">₹3,168</span>
+              </div>
+            </div>
+
+            <div>
+              <div class="cal-group-title">
+                <span>Already Cleared (Dec 1–6)</span>
+                <span class="tabular">₹87,712</span>
+              </div>
+              <div class="cal-item">
+                <div class="cal-item-left">
+                  <div class="cal-badge"><span class="cal-badge-num">05</span><span class="cal-badge-mon">Dec</span></div>
+                  <div>
+                    <div class="cal-item-name">HDFC Home Loan</div>
+                    <div class="cal-item-sub">Paid from Axis</div>
+                  </div>
+                </div>
+                <span class="cal-item-amt tabular" style="color:var(--credit)">₹63,075</span>
+              </div>
+              <div class="cal-item">
+                <div class="cal-item-left">
+                  <div class="cal-badge"><span class="cal-badge-num">01</span><span class="cal-badge-mon">Dec</span></div>
+                  <div>
+                    <div class="cal-item-name">Family Member (Dad)</div>
+                    <div class="cal-item-sub">Paid from Axis</div>
+                  </div>
+                </div>
+                <span class="cal-item-amt tabular" style="color:var(--credit)">₹20,000</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- CENTER COLUMN: 3 KPIs + Runway Hero + Operating vs Savings Reserve -->
+      <section class="fold-bento-center">
+        <div class="greeting-row">
+          <div>
+            <div class="greeting-eyebrow">Good afternoon,</div>
+            <h1 class="greeting-date">It's 6th of December, a Sunday</h1>
+          </div>
+          <span class="audit-chip" id="audit-chip" title="Toggle Axis Nov 13 cheque adjustment">
+            ⚠ Nov 13 SCB Cheque ₹62,683 fixed in Adj mode
+          </span>
+        </div>
+
+        <!-- 3-Up KPI Strip -->
+        <div class="kpi-grid">
+          <!-- KPI 1: Safe to Spend -->
+          <article class="kpi-card primary-runway">
+            <div class="kpi-top">
+              <span class="kpi-label">Safe to Spend</span>
+              <span class="mini-switch" id="ctrl-runway-mode">
+                <button type="button" class="active" data-val="carryover" title="Holds back Dec surplus so Jan Magnus doesn't pinch">Jan-Safe</button>
+                <button type="button" data-val="cashonly" title="Raw Axis balance minus bills due before Dec 31">Dec-Only</button>
+              </span>
+            </div>
+            <div class="kpi-value tabular" id="kpi-safe-val">—</div>
+            <div class="kpi-sub tabular" id="kpi-safe-sub">—</div>
+          </article>
+
+          <!-- KPI 2: Operating Cash (Axis) -->
+          <article class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Operating Cash</span>
+              <span class="kpi-badge navy">Axis XX4821</span>
+            </div>
+            <div class="kpi-value tabular" id="kpi-op-val">—</div>
+            <div class="kpi-sub tabular" id="kpi-op-sub">—</div>
+          </article>
+
+          <!-- KPI 3: Savings Reserve (ICICI Untouched) -->
+          <article class="kpi-card savings-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Savings Reserve</span>
+              <span class="kpi-badge green" id="kpi-sav-badge">Untouched</span>
+            </div>
+            <div class="kpi-value green tabular" id="kpi-sav-val">₹1,17,596</div>
+            <div class="kpi-sub tabular" id="kpi-sav-sub">ICICI Bank · Excluded from spend budget</div>
+          </article>
+        </div>
+
+        <!-- Hero Card: Cashflow Runway + Staggered Card Router -->
+        <article class="hero-card">
+          <div class="hero-header">
+            <span class="hero-eyebrow">
+              <span class="rupee-dot">₹</span>
+              <span id="hero-title-lbl">Salary-to-Salary Cashflow Runway (Nov 30 → Dec 31)</span>
+            </span>
+            <div class="seg" id="ctrl-hero-tab">
+              <button type="button" class="active" data-val="runway">Runway</button>
+              <button type="button" data-val="spend">Spend (₹2.62L)</button>
+              <button type="button" data-val="net">Net Flow</button>
+            </div>
+          </div>
+
+          <div id="hero-runway-view">
+            <div class="hero-headline-row">
+              <div>
+                <div class="hero-big tabular" id="hero-main-fig">—</div>
+                <div class="hero-caption" id="hero-main-cap">—</div>
+              </div>
+              <div class="kpi-badge" id="hero-daily-badge" style="font-size:0.75rem; padding:5px 10px;">—</div>
+            </div>
+
+            <!-- Waterline Bar -->
+            <div class="waterline-wrap" style="margin-top:12px;">
+              <div class="waterline-track" id="wl-track"></div>
+              <div class="waterline-legend" id="wl-legend"></div>
+            </div>
+
+            <!-- Staggered Card Spend Router -->
+            <div class="router-box" style="margin-top:14px;">
+              <div class="router-head">
+                <span class="router-title">When Does Each Card Swipe Hit Your Bank Cash?</span>
+                <label class="swipe-date-picker">
+                  <span>Simulate swipe day:</span>
+                  <span class="seg" id="ctrl-swipe-day">
+                    <button type="button" class="active" data-val="6">Dec 6 (Today)</button>
+                    <button type="button" data-val="11">Dec 11</button>
+                    <button type="button" data-val="21">Dec 21</button>
+                  </span>
+                </label>
+              </div>
+              <div id="router-rows" style="display:flex; flex-direction:column; gap:7px;"></div>
+            </div>
+          </div>
+
+          <div id="hero-chart-view" style="display:none;">
+            <div class="hero-headline-row">
+              <div>
+                <div class="hero-big tabular" id="chart-main-fig">₹2,62,493</div>
+                <div class="hero-caption" id="chart-main-cap">Dec 1–6 economic spend includes ₹1,51,408 School + LIC on Magnus</div>
+              </div>
+            </div>
+            <svg class="chart-box" id="hero-svg" viewBox="0 0 600 155" preserveAspectRatio="none"></svg>
+          </div>
+        </article>
+
+        <!-- Accounts Split: Operating vs Untouched Savings Reserve -->
+        <section class="accounts-card">
+          <div class="accounts-top">
+            <span class="hero-eyebrow" style="margin:0;">Bank Liquidity Split</span>
+            <span class="tabular" style="font-size:0.75rem; color:var(--ink-muted); font-weight:650;" id="combined-cushion-lbl">
+              Combined Bank Cushion: ₹3,53,175
+            </span>
+          </div>
+
+          <div class="accounts-split">
+            <div class="acc-bucket">
+              <div class="acc-bucket-role">
+                <span>Operating Cash (Included in Runway)</span>
+                <span class="kpi-badge navy">Primary</span>
+              </div>
+              <div class="acc-bucket-name">
+                <span class="acc-logo" style="background:#97144D;">AX</span>
+                <span>Axis Bank · XX4821</span>
+              </div>
+              <div class="acc-bucket-bal tabular" id="acc-axis-bal">₹2,35,579</div>
+              <div class="acc-bucket-meta">
+                <span>Nov 30 salary: ₹2,89,710</span>
+                <span class="tabular">Dec 1–6 paid: −₹87,712</span>
+              </div>
+            </div>
+
+            <div class="acc-bucket savings">
+              <div class="acc-bucket-role">
+                <span>Savings Reserve (Kept Untouched)</span>
+                <span class="kpi-badge green">Locked</span>
+              </div>
+              <div class="acc-bucket-name">
+                <span class="acc-logo" style="background:#F37021;">IC</span>
+                <span>ICICI Bank</span>
+              </div>
+              <div class="acc-bucket-bal tabular" style="color:var(--credit);" id="acc-icici-bal">₹1,17,596</div>
+              <div class="acc-bucket-meta">
+                <span>Oct 31 stmt · 0 Nov/Dec debits</span>
+                <span>Not counted as spendable</span>
+              </div>
+              <div class="sim-transfer-row">
+                <span>What-if transfer to Axis:</span>
+                <span class="seg" id="ctrl-icici-transfer">
+                  <button type="button" class="active" data-val="0">₹0 (Untouched)</button>
+                  <button type="button" data-val="25000">+₹25k</button>
+                  <button type="button" data-val="50000">+₹50k</button>
+                  <button type="button" data-val="117596">All</button>
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2-Month Carryover Bridge (Dec 6 -> Jan 31) -->
+        <section class="bridge-card">
+          <div class="bridge-row">
+            <span class="hero-eyebrow" style="margin:0;">Why Jan-Safe Mode Holds Back Cash (56-Day Bridge: Dec 7 → Jan 31)</span>
+            <span class="tabular" style="font-size:0.74rem; color:var(--ink-secondary); font-weight:700;" id="bridge-pace-lbl">—</span>
+          </div>
+          <div class="bridge-equation" id="bridge-equation"></div>
+        </section>
+      </section>
+
+      <!-- RIGHT COLUMN: Recent Transactions Feed -->
+      <aside class="fold-bento-right">
+        <div class="recent-tx-panel">
+          <div class="recent-tx-header">
+            <span class="recent-tx-title">Recent Transactions</span>
+            <span class="recent-tx-see-all">Dec 1–6 Activity</span>
+          </div>
+
+          <div class="recent-tx-card">
+            <div class="recent-tx-top">
+              <span class="recent-tx-merchant">LIC Renewal Premium</span>
+              <span class="recent-tx-time">Today</span>
+            </div>
+            <div class="recent-tx-bottom">
+              <span class="recent-tx-amount tabular">−₹93,408</span>
+              <span class="recent-tx-cat">Magnus · Insurance</span>
+            </div>
+          </div>
+
+          <div class="recent-tx-card">
+            <div class="recent-tx-top">
+              <span class="recent-tx-merchant">HDFC Home Loan ACH (2 debits)</span>
+              <span class="recent-tx-time">Yesterday</span>
+            </div>
+            <div class="recent-tx-bottom">
+              <span class="recent-tx-amount tabular">−₹63,075</span>
+              <span class="recent-tx-cat">Axis Bank · Loan</span>
+            </div>
+          </div>
+
+          <div class="recent-tx-card">
+            <div class="recent-tx-top">
+              <span class="recent-tx-merchant">Madhuram Choudary</span>
+              <span class="recent-tx-time">Dec 4</span>
+            </div>
+            <div class="recent-tx-bottom">
+              <span class="recent-tx-amount tabular">−₹3,600</span>
+              <span class="recent-tx-cat">Axis Bank · Home</span>
+            </div>
+          </div>
+
+          <div class="recent-tx-card">
+            <div class="recent-tx-top">
+              <span class="recent-tx-merchant">IIL*Indian Railways</span>
+              <span class="recent-tx-time">Dec 3</span>
+            </div>
+            <div class="recent-tx-bottom">
+              <span class="recent-tx-amount tabular">−₹5,206</span>
+              <span class="recent-tx-cat">Magnus · Travel</span>
+            </div>
+          </div>
+
+          <div class="recent-tx-card">
+            <div class="recent-tx-top">
+              <span class="recent-tx-merchant">Abhaya School</span>
+              <span class="recent-tx-time">Dec 2</span>
+            </div>
+            <div class="recent-tx-bottom">
+              <span class="recent-tx-amount tabular">−₹58,000</span>
+              <span class="recent-tx-cat">Magnus · Education</span>
+            </div>
+          </div>
+
+          <div class="recent-tx-card">
+            <div class="recent-tx-top">
+              <span class="recent-tx-merchant">NoBroker + ACT Broadband</span>
+              <span class="recent-tx-time">Dec 1</span>
+            </div>
+            <div class="recent-tx-bottom">
+              <span class="recent-tx-amount tabular">−₹12,133</span>
+              <span class="recent-tx-cat">Magnus · Fixed Bills</span>
+            </div>
+          </div>
+
+          <div class="recent-tx-card">
+            <div class="recent-tx-top">
+              <span class="recent-tx-merchant">Family Member (Dad)</span>
+              <span class="recent-tx-time">Dec 1</span>
+            </div>
+            <div class="recent-tx-bottom">
+              <span class="recent-tx-amount tabular">−₹20,000</span>
+              <span class="recent-tx-cat">Axis Bank · Family</span>
+            </div>
+          </div>
+
+          <div class="recent-tx-card">
+            <div class="recent-tx-top">
+              <span class="recent-tx-merchant">Salary Credit (Pay Period Dec)</span>
+              <span class="recent-tx-time">Nov 30</span>
+            </div>
+            <div class="recent-tx-bottom">
+              <span class="recent-tx-amount credit tabular">+₹2,89,710</span>
+              <span class="recent-tx-cat">Axis Bank · Salary</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="proto-footer-note">
+      <span><strong>6-Month Structural Benchmark (Jun–Nov 2026):</strong> Base Salary ~₹2.90L · Fixed Loans/Family/Maint ~₹1.28L · Everyday Living Median ₹1.00L (CC ₹67k + UPI ₹23k) · Periodic LIC + School Reserve ~₹35k/mo → Sustainable steady-state spend ceiling ~₹1.26L/mo.</span>
+      <span class="tabular">Prototype Snapshot · As of Dec 6, 2026</span>
+    </div>
+  </main>
+
+  <script>
+    const STATE = {
+      axisMode: "adj",       // "adj" (235,579) | "raw" (110,213)
+      magnusTiming: "jan",   // "jan" | "dec"
+      scapiaTiming: "release", // "release" (Dec 21) | "due" (Jan 8)
+      runwayMode: "carryover", // "carryover" | "cashonly"
+      heroTab: "runway",     // "runway" | "spend" | "net"
+      swipeDay: 6,           // 6 | 11 | 21
+      iciciTransfer: 0,      // 0 | 25000 | 50000 | 117596
+      selectedCalDay: 10,
+    };
+
+    const DATA = {
+      todayDay: 6,
+      daysRemainingDec: 25, // Dec 7..31 inclusive
+      axisAdj: 235579,
+      axisRaw: 110213,
+      iciciBase: 117596,
+      paidDec1_6: 87712,    // HDFC 63075 + Dad 20000 + UPI 4437 + fee 200
+      sbiCarLoan: 32720,    // due Dec 10
+      rewardsBal: 49050,    // Nov 11 - Dec 5 (closes Dec 10, paid Dec 11)
+      scapiaBal: 3168,      // Nov 21 - Nov 24 (closes Dec 20)
+      magnusBal: 177556,    // Nov 28 - Dec 6 (incl LIC 93408 + School 58000)
+      nextSalary: 289710,   // expected Dec 31
+      janFixed: 127928,     // HDFC 63075 + SBI 32720 + Dad 20000 + NoBroker 9119 + ACT 3014
+    };
+
+    const CAL_EVENTS = {
+      1: [{ type: "paid", label: "Family Member (Dad)", amt: 20000 }, { type: "paid", label: "NoBroker + ACT (on Magnus)", amt: 12133 }],
+      2: [{ type: "paid", label: "Abhaya School (on Magnus)", amt: 58000 }],
+      5: [{ type: "paid", label: "HDFC Home Loan ACH", amt: 63075 }],
+      6: [{ type: "paid", label: "LIC Renewal (on Magnus)", amt: 93408 }],
+      10: [{ type: "due", label: "SBI Car Loan ACH", amt: 32720 }, { type: "stmt", label: "Axis Rewards Statement Cut (12 Nov–10 Dec)", amt: 49050 }],
+      11: [{ type: "due", label: "Axis Rewards Historical Auto-Pay", amt: 49050 }],
+      20: [{ type: "stmt", label: "Scapia Statement Cut (21 Nov–20 Dec)", amt: 3168 }],
+      21: [{ type: "due", label: "Scapia Historical Pay Date (+1d)", amt: 3168 }],
+      31: [{ type: "salary", label: "Expected Next Salary Credit (Jan Cycle)", amt: 289710 }],
+    };
+
+    function fmt(n) {
+      const neg = n < 0;
+      const abs = Math.round(Math.abs(n));
+      const s = abs.toLocaleString("en-IN");
+      return (neg ? "−₹" : "₹") + s;
+    }
+
+    function wireGroup(id, key, transform) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-val]");
+        if (!btn) return;
+        const val = transform ? transform(btn.dataset.val) : btn.dataset.val;
+        STATE[key] = val;
+        el.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+        render();
+      });
+    }
+
+    wireGroup("ctrl-axis-bal", "axisMode");
+    wireGroup("ctrl-magnus-timing", "magnusTiming");
+    wireGroup("ctrl-scapia-timing", "scapiaTiming");
+    wireGroup("ctrl-runway-mode", "runwayMode");
+    wireGroup("ctrl-hero-tab", "heroTab");
+    wireGroup("ctrl-swipe-day", "swipeDay", Number);
+    wireGroup("ctrl-icici-transfer", "iciciTransfer", Number);
+
+    document.getElementById("audit-chip").addEventListener("click", () => {
+      STATE.axisMode = STATE.axisMode === "adj" ? "raw" : "adj";
+      document.querySelectorAll("#ctrl-axis-bal button").forEach((b) =>
+        b.classList.toggle("active", b.dataset.val === STATE.axisMode)
+      );
+      render();
+    });
+
+    function computeModel() {
+      const baseAxis = STATE.axisMode === "adj" ? DATA.axisAdj : DATA.axisRaw;
+      const operatingCash = baseAxis + STATE.iciciTransfer;
+      const savingsRemaining = DATA.iciciBase - STATE.iciciTransfer;
+
+      const decDueRewards = DATA.rewardsBal;
+      const decDueScapia = STATE.scapiaTiming === "release" ? DATA.scapiaBal : 0;
+      const janDueScapia = STATE.scapiaTiming === "due" ? DATA.scapiaBal : 0;
+      const decDueMagnus = STATE.magnusTiming === "dec" ? DATA.magnusBal : 0;
+      const janDueMagnus = STATE.magnusTiming === "jan" ? DATA.magnusBal : 0;
+
+      const remainingDecCashBills = DATA.sbiCarLoan + decDueRewards + decDueScapia + decDueMagnus;
+      const cashOnlyLeftDec = operatingCash - remainingDecCashBills;
+
+      // Two-month bridge through Jan 31 (before Jan 31 salary arrives):
+      const poolThruJan = operatingCash + DATA.nextSalary;
+      const totalObligationsThruJan =
+        DATA.sbiCarLoan + DATA.rewardsBal + DATA.scapiaBal + DATA.magnusBal + DATA.janFixed;
+      const free56Days = poolThruJan - totalObligationsThruJan;
+
+      // How much Dec cash needs to be held back for January (above Jan salary headroom)?
+      const janBillsFromJanSalary = DATA.janFixed + janDueMagnus + janDueScapia;
+      const janSalaryMarginAfterCommitments = DATA.nextSalary - janBillsFromJanSalary;
+      // Reserve enough Dec cash so Jan still keeps ~₹75k everyday Jan living room (or covers any Jan deficit)
+      const desiredJanSpendReserve = 75000;
+      const carryoverHoldback =
+        STATE.magnusTiming === "jan"
+          ? Math.max(0, desiredJanSpendReserve - janSalaryMarginAfterCommitments)
+          : 0;
+
+      const carryoverSafeDec = cashOnlyLeftDec - carryoverHoldback;
+      const headlineSafe = STATE.runwayMode === "carryover" ? carryoverSafeDec : cashOnlyLeftDec;
+
+      return {
+        operatingCash,
+        savingsRemaining,
+        remainingDecCashBills,
+        cashOnlyLeftDec,
+        carryoverHoldback,
+        carryoverSafeDec,
+        headlineSafe,
+        poolThruJan,
+        totalObligationsThruJan,
+        free56Days,
+        janBillsFromJanSalary,
+        janSalaryMarginAfterCommitments,
+      };
+    }
+
+    function renderCalendar(m) {
+      const calGrid = document.getElementById("cal-grid");
+      calGrid.innerHTML = "";
+      // Dec 1, 2026 is Tuesday (index 2: Su=0, Mo=1, Tu=2)
+      const firstDow = 2;
+      for (let i = 0; i < firstDow; i++) {
+        const empty = document.createElement("div");
+        empty.className = "cal-day empty";
+        calGrid.appendChild(empty);
+      }
+      for (let d = 1; d <= 31; d++) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cal-day" + (d === DATA.todayDay ? " today" : "") + (d === STATE.selectedCalDay ? " selected" : "");
+        btn.textContent = String(d);
+        const evs = CAL_EVENTS[d];
+        if (evs && evs.length > 0) {
+          const dots = document.createElement("div");
+          dots.className = "cal-dots";
+          const seenTypes = new Set();
+          evs.forEach((ev) => {
+            if (!seenTypes.has(ev.type)) {
+              seenTypes.add(ev.type);
+              const dot = document.createElement("span");
+              dot.className = "cal-dot " + ev.type;
+              dots.appendChild(dot);
+            }
+          });
+          btn.appendChild(dots);
+        }
+        btn.addEventListener("click", () => {
+          STATE.selectedCalDay = d;
+          renderCalendar(m);
+        });
+        calGrid.appendChild(btn);
+      }
+
+      document.getElementById("cal-reset-bar").innerHTML = `
+        <span>Next salary: <strong>Dec 31</strong> (~${fmt(DATA.nextSalary)})</span>
+        <span>Due left: <strong>${fmt(m.remainingDecCashBills)}</strong></span>
+      `;
+
+      const detailEl = document.getElementById("cal-day-detail");
+      const selEvs = CAL_EVENTS[STATE.selectedCalDay] || [];
+      if (selEvs.length === 0) {
+        detailEl.innerHTML = `<strong>Dec ${STATE.selectedCalDay}:</strong> No scheduled bill or statement release.`;
+      } else {
+        detailEl.innerHTML =
+          `<div style="font-weight:750; margin-bottom:4px;">Dec ${STATE.selectedCalDay}, 2026</div>` +
+          selEvs.map((e) => `<div>• ${e.label}: <strong>${fmt(e.amt)}</strong></div>`).join("");
+      }
+
+      // Upcoming list
+      const upcoming = [
+        { day: "10", mon: "Dec", name: "SBI Honda Car Loan", sub: "ACH Auto-Debit", amt: DATA.sbiCarLoan, show: true },
+        { day: "11", mon: "Dec", name: "Axis Rewards Bill", sub: "12 Nov–10 Dec cycle", amt: DATA.rewardsBal, show: true },
+        { day: "TBD", mon: "Dec", name: "Axis Magnus Bill", sub: "Paid in Dec (selected)", amt: DATA.magnusBal, show: STATE.magnusTiming === "dec" },
+        { day: "21", mon: "Dec", name: "Scapia Bill Settlement", sub: "21 Nov–20 Dec cycle", amt: DATA.scapiaBal, show: STATE.scapiaTiming === "release" },
+      ].filter((u) => u.show);
+
+      document.getElementById("upcoming-total-lbl").textContent = fmt(m.remainingDecCashBills);
+      document.getElementById("upcoming-list").innerHTML = upcoming
+        .map(
+          (u) => `
+        <div class="cal-item">
+          <div class="cal-item-left">
+            <div class="cal-badge"><span class="cal-badge-num">${u.day}</span><span class="cal-badge-mon">${u.mon}</span></div>
+            <div style="min-width:0">
+              <div class="cal-item-name">${u.name}</div>
+              <div class="cal-item-sub">${u.sub}</div>
+            </div>
+          </div>
+          <span class="cal-item-amt tabular">${fmt(u.amt)}</span>
+        </div>`
+        )
+        .join("");
+    }
+
+    function renderHeroChart() {
+      const svg = document.getElementById("hero-svg");
+      if (STATE.heroTab === "spend") {
+        document.getElementById("chart-main-fig").textContent = "₹2,62,493";
+        document.getElementById("chart-main-cap").textContent =
+          "Dec 1–6 MTD spend (₹87.5k Bank + ₹1.73L Magnus + ₹1.5k Rewards) vs ₹2.89L full Nov";
+        const pts = [
+          { l: "Jul", v: 269133 },
+          { l: "Aug", v: 282534 },
+          { l: "Sep", v: 267252 },
+          { l: "Oct", v: 463224 },
+          { l: "Nov", v: 288619 },
+          { l: "Dec MTD", v: 262493 },
+        ];
+        drawLineSvg(svg, pts, "#1D2643");
+      } else if (STATE.heroTab === "net") {
+        document.getElementById("chart-main-fig").textContent = "+₹27,217";
+        document.getElementById("chart-main-cap").textContent =
+          "Economic net (Dec salary ₹2,89,710 minus Dec 1–6 economic spend ₹2,62,493)";
+        const pts = [
+          { l: "Jul", v: 21777 },
+          { l: "Aug", v: -204 },
+          { l: "Sep", v: 15078 },
+          { l: "Oct", v: -182094 },
+          { l: "Nov", v: 66269 },
+          { l: "Dec MTD", v: 27217 },
+        ];
+        drawLineSvg(svg, pts, "#16A34A");
+      }
+    }
+
+    function drawLineSvg(svg, pts, stroke) {
+      const w = 600, h = 155, px = 34, py = 22;
+      const vals = pts.map((p) => p.v);
+      const minV = Math.min(...vals, 0);
+      const maxV = Math.max(...vals);
+      const span = Math.max(1, maxV - minV);
+      const coords = pts.map((p, i) => {
+        const x = px + (i / (pts.length - 1)) * (w - px * 2);
+        const y = h - 26 - ((p.v - minV) / span) * (h - py - 32);
+        return { x, y, ...p };
+      });
+      const path = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
+      const zeroY = h - 26 - ((0 - minV) / span) * (h - py - 32);
+      svg.innerHTML = `
+        <line x1="${px}" y1="${zeroY.toFixed(1)}" x2="${w - px}" y2="${zeroY.toFixed(1)}" stroke="rgba(15,23,42,0.12)" stroke-dasharray="4 4"/>
+        <path d="${path}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        ${coords
+          .map(
+            (c) => `
+          <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="#fff" stroke="${stroke}" stroke-width="2.2"/>
+          <text x="${c.x.toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="11" fill="#64748B" font-weight="600">${c.l}</text>
+        `
+          )
+          .join("")}
+      `;
+    }
+
+    function render() {
+      const m = computeModel();
+      renderCalendar(m);
+
+      // Update audit chip
+      const auditEl = document.getElementById("audit-chip");
+      auditEl.textContent =
+        STATE.axisMode === "adj"
+          ? "✓ Nov 13 SCB Cheque ₹62,683 fixed (+₹1.25L)"
+          : "⚠ Raw Ledger (Nov 13 Cheque −₹62.7k bug)";
+
+      // Top KPI 1: Safe to Spend
+      const safeEl = document.getElementById("kpi-safe-val");
+      safeEl.textContent = fmt(m.headlineSafe);
+      safeEl.className = "kpi-value tabular " + (m.headlineSafe < 0 ? "red" : m.headlineSafe < 40000 ? "" : "green");
+      const perDay = m.headlineSafe / DATA.daysRemainingDec;
+      document.getElementById("kpi-safe-sub").textContent =
+        STATE.runwayMode === "carryover"
+          ? `${fmt(perDay)}/day · holds ${fmt(m.carryoverHoldback)} for Jan Magnus`
+          : `${fmt(perDay)}/day · raw Dec cash (ignores Jan Magnus)`;
+
+      // Top KPI 2: Operating Cash
+      document.getElementById("kpi-op-val").textContent = fmt(m.operatingCash);
+      document.getElementById("kpi-op-sub").textContent = `${fmt(-m.remainingDecCashBills)} bills due before Dec 31`;
+
+      // Top KPI 3: Savings Reserve (ICICI)
+      document.getElementById("kpi-sav-val").textContent = fmt(m.savingsRemaining);
+      const savBadge = document.getElementById("kpi-sav-badge");
+      if (STATE.iciciTransfer === 0) {
+        savBadge.textContent = "Untouched";
+        savBadge.className = "kpi-badge green";
+        document.getElementById("kpi-sav-sub").textContent = "ICICI Bank · Excluded from spend budget";
+      } else {
+        savBadge.textContent = `−${fmt(STATE.iciciTransfer)} moved`;
+        savBadge.className = "kpi-badge amber";
+        document.getElementById("kpi-sav-sub").textContent = `Simulated transfer into Axis active`;
+      }
+
+      // Hero tab toggle
+      document.getElementById("hero-runway-view").style.display = STATE.heroTab === "runway" ? "block" : "none";
+      document.getElementById("hero-chart-view").style.display = STATE.heroTab === "runway" ? "none" : "block";
+      if (STATE.heroTab !== "runway") renderHeroChart();
+
+      // Hero Runway Main & Waterline
+      const totalDecPool = m.operatingCash + DATA.paidDec1_6;
+      const mainFigEl = document.getElementById("hero-main-fig");
+      mainFigEl.textContent = fmt(m.headlineSafe) + " safe left";
+      mainFigEl.style.color = m.headlineSafe < 0 ? "var(--debit)" : "var(--ink)";
+
+      document.getElementById("hero-main-cap").textContent =
+        STATE.runwayMode === "carryover"
+          ? `After ₹${Math.round(DATA.paidDec1_6 / 1000)}k paid Dec 1–6, ${fmt(m.remainingDecCashBills)} due pre-Dec 31 & ${fmt(m.carryoverHoldback)} Jan reserve`
+          : `Axis ${fmt(m.operatingCash)} cash minus ${fmt(m.remainingDecCashBills)} remaining bills before Dec 31`;
+
+      const dailyBadge = document.getElementById("hero-daily-badge");
+      dailyBadge.textContent = `${fmt(perDay)} / day · 25d left`;
+      dailyBadge.className = "kpi-badge " + (perDay < 0 ? "" : "green");
+      if (perDay < 0) {
+        dailyBadge.style.background = "var(--debit-soft)";
+        dailyBadge.style.color = "var(--debit)";
+      } else {
+        dailyBadge.style.background = "";
+        dailyBadge.style.color = "";
+      }
+
+      // Segmented waterline widths
+      const freeSegment = Math.max(0, m.headlineSafe);
+      const deficit = m.headlineSafe < 0 ? Math.abs(m.headlineSafe) : 0;
+      const denom = Math.max(1, DATA.paidDec1_6 + m.remainingDecCashBills + m.carryoverHoldback + freeSegment);
+      const pPaid = (DATA.paidDec1_6 / denom) * 100;
+      const pDue = (m.remainingDecCashBills / denom) * 100;
+      const pHold = ((STATE.runwayMode === "carryover" ? m.carryoverHoldback : 0) / denom) * 100;
+      const pFree = (freeSegment / denom) * 100;
+
+      document.getElementById("wl-track").innerHTML = `
+        <div class="wl-seg wl-paid" style="width:${pPaid.toFixed(1)}%" title="Paid Dec 1-6: ${fmt(DATA.paidDec1_6)}"></div>
+        <div class="wl-seg wl-due" style="width:${pDue.toFixed(1)}%" title="Due before Dec 31: ${fmt(m.remainingDecCashBills)}"></div>
+        ${pHold > 0 ? `<div class="wl-seg wl-hold" style="width:${pHold.toFixed(1)}%" title="Jan Carryover Reserve: ${fmt(m.carryoverHoldback)}"></div>` : ""}
+        <div class="wl-seg ${deficit > 0 ? "wl-deficit" : "wl-free"}" style="width:${Math.max(deficit > 0 ? 6 : 0, pFree).toFixed(1)}%"></div>
+      `;
+
+      document.getElementById("wl-legend").innerHTML = `
+        <div class="wl-leg-item">
+          <div class="wl-leg-top"><span class="wl-swatch" style="background:#94A3B8"></span>Paid Dec 1–6</div>
+          <div class="wl-leg-val">${fmt(DATA.paidDec1_6)}</div>
+        </div>
+        <div class="wl-leg-item">
+          <div class="wl-leg-top"><span class="wl-swatch" style="background:var(--accent-navy)"></span>Due Pre-Dec 31</div>
+          <div class="wl-leg-val">${fmt(m.remainingDecCashBills)}</div>
+        </div>
+        <div class="wl-leg-item">
+          <div class="wl-leg-top"><span class="wl-swatch" style="background:#D97706"></span>Jan Holdback</div>
+          <div class="wl-leg-val">${fmt(STATE.runwayMode === "carryover" ? m.carryoverHoldback : 0)}</div>
+        </div>
+        <div class="wl-leg-item">
+          <div class="wl-leg-top"><span class="wl-swatch" style="background:${deficit > 0 ? "var(--debit)" : "var(--accent-teal)"}"></span>${deficit > 0 ? "Shortfall" : "Free to Spend"}</div>
+          <div class="wl-leg-val" style="color:${deficit > 0 ? "var(--debit)" : "var(--credit)"}">${fmt(m.headlineSafe)}</div>
+        </div>
+      `;
+
+      // Card Cash-Impact Router (based on simulated swipe day 6, 11, or 21)
+      const d = STATE.swipeDay;
+      const rewNextSal = d >= 11;
+      const scaRollNextCycle = d >= 21;
+      const scaRouteText =
+        scaRollNextCycle
+          ? (STATE.scapiaTiming === "release" ? "Hits Jan 21 (Next Salary)" : "Hits Feb 8 (2 Salaries Out)")
+          : (STATE.scapiaTiming === "release" ? "Hits Dec 21 (This Salary)" : "Hits Jan 8 (Next Salary)");
+      const scaRouteClass = scaRollNextCycle ? "two-mo" : (STATE.scapiaTiming === "release" ? "this-mo" : "next-mo");
+
+      const magRouteText =
+        STATE.magnusTiming === "dec"
+          ? "Assumed Dec debit → Hits This Salary"
+          : "Assumed Jan debit → Hits Next Salary";
+      const magRouteClass = STATE.magnusTiming === "dec" ? "danger" : "next-mo";
+
+      document.getElementById("router-rows").innerHTML = `
+        <div class="router-row">
+          <div>
+            <div class="router-card-name">Axis Rewards · XX7315</div>
+            <div class="router-cycle">Cycle 12th–10th · Includes ₹47.6k from Nov 11–30 + ₹1.5k Dec 1–5</div>
+          </div>
+          <div>
+            <div class="router-amt">${fmt(DATA.rewardsBal)}</div>
+            <div class="router-amt-sub">Closes Dec 10 → Pay Dec 11</div>
+          </div>
+          <span class="route-pill ${rewNextSal ? "next-mo" : "this-mo"}">
+            ${rewNextSal ? `Swipe Dec ${d} → Jan 11 (Next Salary)` : `Swipe Dec ${d} → Dec 11 (This Salary)`}
+          </span>
+        </div>
+
+        <div class="router-row">
+          <div>
+            <div class="router-card-name">Scapia VISA/RuPay · XX6402</div>
+            <div class="router-cycle">Cycle 21st–20th · Formal due 8 Jan; you usually settle 21st</div>
+          </div>
+          <div>
+            <div class="router-amt">${fmt(DATA.scapiaBal)}</div>
+            <div class="router-amt-sub">Closes Dec 20 · Due Jan 8</div>
+          </div>
+          <span class="route-pill ${scaRouteClass}">
+            Swipe Dec ${d} → ${scaRouteText.replace("Hits ", "")}
+          </span>
+        </div>
+
+        <div class="router-row">
+          <div>
+            <div class="router-card-name">Axis Magnus · XX8104 <span class="kpi-badge amber">New Card</span></div>
+            <div class="router-cycle">Abhaya School (₹58k) + LIC (₹93.4k) + Maint/BB (₹12.1k) + ₹14k var</div>
+          </div>
+          <div>
+            <div class="router-amt">${fmt(DATA.magnusBal)}</div>
+            <div class="router-amt-sub">First stmt date pending</div>
+          </div>
+          <span class="route-pill ${magRouteClass}">${magRouteText}</span>
+        </div>
+      `;
+
+      // Bank split cards
+      document.getElementById("acc-axis-bal").textContent = fmt(m.operatingCash);
+      document.getElementById("acc-icici-bal").textContent = fmt(m.savingsRemaining);
+      document.getElementById("combined-cushion-lbl").textContent = `Combined Bank Cushion: ${fmt(m.operatingCash + m.savingsRemaining)}`;
+
+      // 56-day bridge
+      const monthlyPace = m.free56Days / (56 / 30.4);
+      document.getElementById("bridge-pace-lbl").textContent = `Safe 56-day total: ${fmt(m.free56Days)} (~${fmt(monthlyPace)}/mo pace)`;
+      document.getElementById("bridge-equation").innerHTML = `
+        <div class="bridge-cell">
+          <div class="bridge-cell-lbl">Operating Now</div>
+          <div class="bridge-cell-val">${fmt(m.operatingCash)}</div>
+        </div>
+        <div class="bridge-cell">
+          <div class="bridge-cell-lbl">+ Dec 31 Salary</div>
+          <div class="bridge-cell-val" style="color:var(--credit)">+${fmt(DATA.nextSalary)}</div>
+        </div>
+        <div class="bridge-cell">
+          <div class="bridge-cell-lbl">− Existing CC+Loan</div>
+          <div class="bridge-cell-val" style="color:var(--debit)">−${fmt(DATA.sbiCarLoan + DATA.rewardsBal + DATA.scapiaBal + DATA.magnusBal)}</div>
+        </div>
+        <div class="bridge-cell">
+          <div class="bridge-cell-lbl">− Jan Fixed Bills</div>
+          <div class="bridge-cell-val" style="color:var(--debit)">−${fmt(DATA.janFixed)}</div>
+        </div>
+        <div class="bridge-cell result">
+          <div class="bridge-cell-lbl">Dec 7–Jan 31 Free</div>
+          <div class="bridge-cell-val" style="color:${m.free56Days < 0 ? "var(--debit)" : "var(--credit)"}">${fmt(m.free56Days)}</div>
+        </div>
+      `;
+    }
+
+    render();
+  </script>
+</body>
+</html>

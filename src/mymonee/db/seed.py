@@ -12,7 +12,7 @@ from mymonee.db.models import Category, Subcategory, new_id
 DEFAULT_CATEGORIES: list[tuple[str, list[str]]] = [
     ("Food", ["Food Delivery", "Restaurants", "Groceries", "Cafe"]),
     ("Shopping", ["General", "Electronics", "Apparel", "Online Marketplace"]),
-    ("Travel", ["Flights", "Hotels", "Cab", "Transit"]),
+    ("Travel", ["Flights", "Hotels", "Cab", "Transit", "Trains"]),
     ("Fuel", ["Petrol", "Diesel", "EV Charging"]),
     ("Entertainment", ["Streaming", "Movies", "Events", "Games"]),
     ("Utilities", ["Electricity", "Water", "Internet", "Mobile", "Gas"]),

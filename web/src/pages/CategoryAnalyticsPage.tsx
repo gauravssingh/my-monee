@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   api,
   type CategoryAnalytics,
@@ -8,6 +8,9 @@ import {
 } from "../api";
 import { formatMoney, formatCompactMoney, formatDate } from "../format";
 import { getCategoryIcon } from "../utils/categoryIcons";
+import PageHeader from "../components/common/PageHeader";
+import SurfaceCard from "../components/common/SurfaceCard";
+import MetricCard from "../components/common/MetricCard";
 
 const SUBCAT_PALETTE = [
   "#10b981", // Emerald
@@ -47,6 +50,19 @@ function formatMonthLabelLong(monthStr: string): string {
   return `${monthName} ${yearStr}`;
 }
 
+// Helper to compute clean rounded Y-axis bounds & 4 evenly spaced ticks
+function computeNiceScale(rawMax: number): { max: number; ticks: number[] } {
+  const safeMax = Math.max(100, rawMax * 1.14);
+  const targetStep = safeMax / 3;
+  const pow10 = Math.pow(10, Math.floor(Math.log10(targetStep)));
+  const norm = targetStep / pow10;
+  const candidates = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  const niceNorm = candidates.find((c) => c >= norm) ?? 10;
+  const step = niceNorm * pow10;
+  const max = step * 3;
+  return { max, ticks: [0, step, step * 2, max] };
+}
+
 // Helper to compute smooth cubic bezier path for SVG line charts
 function getSmoothCurvedPath(points: Array<{ x: number; y: number }>): string {
   if (points.length === 0) return "";
@@ -72,6 +88,7 @@ function getSmoothCurvedPath(points: Array<{ x: number; y: number }>): string {
 
 export default function CategoryAnalyticsPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { categoryId: paramCatId } = useParams<{ categoryId?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -89,7 +106,10 @@ export default function CategoryAnalyticsPage() {
   const [viewMode, setViewMode] = useState<"stacked" | "line">("stacked");
   const [selectedMonth, setSelectedMonth] = useState<CategoryAnalytics["trend"][number] | null>(null);
   const [hoveredSubcat, setHoveredSubcat] = useState<string | null>(null);
+  const [pinnedSubcat, setPinnedSubcat] = useState<string | null>(null);
   const [showAllMerchants, setShowAllMerchants] = useState(false);
+
+  const activeSubcat = hoveredSubcat ?? pinnedSubcat;
 
   // Category Picker Modal State
   const [isPickerOpen, setIsPickerOpen] = useState(false);
@@ -123,7 +143,7 @@ export default function CategoryAnalyticsPage() {
       ro.disconnect();
       window.removeEventListener("resize", updateWidth);
     };
-  }, [viewMode]);
+  }, [viewMode, loading]);
 
   // 1. Fetch categories taxonomy
   useEffect(() => {
@@ -205,8 +225,41 @@ export default function CategoryAnalyticsPage() {
     return map;
   }, [data]);
 
-  // Max month total in trend for chart scaling
-  const maxTrendTotal = data?.trend.length ? Math.max(1, ...data.trend.map((t) => t.total)) : 1;
+  // Reset pinned subcategory if category changes
+  useEffect(() => {
+    setPinnedSubcat(null);
+    setHoveredSubcat(null);
+  }, [paramCatId]);
+
+  // Trend scale, period average, and active series (total or focused subcategory)
+  const periodAvg = useMemo(() => {
+    if (!data || data.trend.length === 0) return 0;
+    return data.trend.reduce((acc, m) => acc + m.total, 0) / data.trend.length;
+  }, [data]);
+
+  const focusedSubcatMeta = useMemo(() => {
+    if (!data || !activeSubcat) return null;
+    return data.subcategories.find((s) => s.id === activeSubcat) || null;
+  }, [data, activeSubcat]);
+
+  const trajectorySeries = useMemo(() => {
+    if (!data) return [];
+    const showSubSeries = viewMode === "line" && activeSubcat;
+    return data.trend.map((m) => {
+      if (!showSubSeries) return { month: m.month, value: m.total };
+      const match = m.subcategories.find((s) => s.id === activeSubcat);
+      return { month: m.month, value: match ? match.spend : 0 };
+    });
+  }, [data, viewMode, activeSubcat]);
+
+  const rawStackedMax = data?.trend.length ? Math.max(100, ...data.trend.map((t) => t.total)) : 100;
+  const rawSeriesMax =
+    viewMode === "line" && trajectorySeries.length > 0
+      ? Math.max(100, ...trajectorySeries.map((p) => p.value))
+      : rawStackedMax;
+
+  const stackedScale = useMemo(() => computeNiceScale(rawStackedMax), [rawStackedMax]);
+  const lineScale = useMemo(() => computeNiceScale(rawSeriesMax), [rawSeriesMax]);
 
   // Comparison period label
   const comparisonLabel = useMemo(() => {
@@ -219,45 +272,85 @@ export default function CategoryAnalyticsPage() {
     return `vs previous ${data.period.months} months`;
   }, [data, range]);
 
-  // SVG Line Chart coordinates for line view mode with smooth curves matching bar scale
+  // SVG Line Chart coordinates for line view mode with non-clipping left Y-axis & smooth curves
   const linePoints = useMemo(() => {
-    if (!data || data.trend.length === 0) {
-      return { path: "", areaPath: "", dots: [], gridTicks: [], width: 960, height: 250, paddingBottom: 38, isCompact: false };
+    if (!data || trajectorySeries.length === 0) {
+      return {
+        path: "",
+        areaPath: "",
+        dots: [],
+        gridTicks: [],
+        avgY: null as number | null,
+        width: 960,
+        height: 256,
+        paddingLeft: 60,
+        paddingRight: 34,
+        paddingBottom: 34,
+        isCompact: false,
+      };
     }
-    const count = data.trend.length;
-    const baseW = containerWidth > 0 ? containerWidth : (typeof window !== "undefined" ? Math.min(960, window.innerWidth - 48) : 960);
+    const count = trajectorySeries.length;
+    const baseW =
+      containerWidth > 0
+        ? containerWidth
+        : typeof window !== "undefined"
+          ? Math.min(960, window.innerWidth - 48)
+          : 960;
     const isCompact = baseW < 520;
-    const minPointSpacing = isCompact ? 50 : 70;
+    const minPointSpacing = isCompact ? 44 : 82;
     const width = Math.max(baseW, count * minPointSpacing);
-    const height = 250;
-    const paddingLeft = isCompact ? 36 : 54;
-    const paddingRight = isCompact ? 24 : 44;
-    const paddingTop = 36;
-    const paddingBottom = 38;
-    const usableW = width - paddingLeft - paddingRight;
+    const height = 256;
+    const paddingLeft = isCompact ? 50 : 62;
+    const paddingRight = isCompact ? 26 : 44;
+    const paddingTop = 40;
+    const paddingBottom = 34;
+    const usableW = Math.max(1, width - paddingLeft - paddingRight);
     const usableH = height - paddingTop - paddingBottom;
 
-    const countClamped = Math.max(1, count);
-    const step = countClamped > 1 ? usableW / (countClamped - 1) : usableW / 2;
+    const step = count > 1 ? usableW / (count - 1) : 0;
+    const yMax = lineScale.max;
 
-    const dots = data.trend.map((item, idx) => {
-      const x = paddingLeft + idx * step;
-      const y = height - paddingBottom - (maxTrendTotal > 0 ? (item.total / maxTrendTotal) * usableH : 0);
-      return { x, y, month: item.month, total: item.total };
+    const dots = trajectorySeries.map((item, idx) => {
+      const x = count > 1 ? paddingLeft + idx * step : paddingLeft + usableW / 2;
+      const clampedVal = Math.max(0, item.value);
+      const y = height - paddingBottom - (yMax > 0 ? (clampedVal / yMax) * usableH : 0);
+      return { x, y, month: item.month, total: item.value };
     });
 
     const path = getSmoothCurvedPath(dots);
     const lastDot = dots[dots.length - 1];
     const firstDot = dots[0];
-    const areaPath = `${path} L ${lastDot.x.toFixed(1)} ${(height - paddingBottom).toFixed(1)} L ${firstDot.x.toFixed(1)} ${(height - paddingBottom).toFixed(1)} Z`;
+    const baselineY = height - paddingBottom;
+    const areaPath =
+      dots.length > 1
+        ? `${path} L ${lastDot.x.toFixed(1)} ${baselineY.toFixed(1)} L ${firstDot.x.toFixed(1)} ${baselineY.toFixed(1)} Z`
+        : "";
 
-    const gridTicks = [0, 0.33, 0.66, 1.0].map((ratio) => ({
-      y: height - paddingBottom - ratio * usableH,
-      amount: ratio * maxTrendTotal,
+    const gridTicks = lineScale.ticks.map((amount) => ({
+      y: baselineY - (yMax > 0 ? (amount / yMax) * usableH : 0),
+      amount,
     }));
 
-    return { path, areaPath, dots, gridTicks, width, height, paddingBottom, isCompact };
-  }, [data, maxTrendTotal, containerWidth]);
+    const showTotalAvg = !(viewMode === "line" && activeSubcat);
+    const avgY =
+      showTotalAvg && periodAvg > 0 && yMax > 0
+        ? baselineY - (Math.min(yMax, periodAvg) / yMax) * usableH
+        : null;
+
+    return {
+      path,
+      areaPath,
+      dots,
+      gridTicks,
+      avgY,
+      width,
+      height,
+      paddingLeft,
+      paddingRight,
+      paddingBottom,
+      isCompact,
+    };
+  }, [data, trajectorySeries, lineScale, periodAvg, viewMode, activeSubcat, containerWidth]);
 
   const handleRangeChange = (newRange: string) => {
     const next = new URLSearchParams(searchParams);
@@ -315,69 +408,112 @@ export default function CategoryAnalyticsPage() {
   const subcategoriesCount = activeCategory?.subcategories.length || data?.subcategories.length || 0;
   const expenseTypeLabel = activeCategory?.expense_type || data?.category.expense_type || "Expense";
 
+  const isCategoriesActive =
+    location.pathname === "/categories" || location.pathname.startsWith("/analytics");
+
   return (
-    <div className="category-analytics-page" style={{ maxWidth: 1060, margin: "0 auto" }}>
+    <div className="category-analytics-page" style={{ width: "100%", animation: "rise 0.3s ease both" }}>
+      <div className="subpage-pill-strip" role="navigation" aria-label="Cash flow views">
+        <NavLink
+          to="/categories"
+          className={`subpage-pill-link ${isCategoriesActive ? "active" : ""}`}
+        >
+          Categories Deep Dive
+        </NavLink>
+        <NavLink to="/recurring" className="subpage-pill-link">
+          Recurring &amp; Subscriptions
+        </NavLink>
+        <NavLink to="/merchants" className="subpage-pill-link">
+          Merchants
+        </NavLink>
+      </div>
+
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* 1. BREADCRUMB & CATEGORY HEADER                               */}
+      {/* 1. PAGE HEADER & MATCHED CATEGORY / PERIOD CONTROLS           */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <nav className="category-breadcrumb" aria-label="Breadcrumb">
-        <Link to="/" className="category-breadcrumb-link">Overview</Link>
-        <span className="category-breadcrumb-sep">/</span>
-        <span className="category-breadcrumb-current">Category Deep Dive</span>
-      </nav>
+      <PageHeader
+        title="Category Deep Dive"
+        subtitle={
+          data ? (
+            <>
+              Breakdown across {activeCategory?.name || data.category.name}
+              <span style={{ opacity: 0.4, margin: "0 6px" }}>·</span>
+              <span>
+                {formatDate(data.period.start)} – {formatDate(data.period.end)}
+              </span>
+            </>
+          ) : (
+            "Detailed category trend, subcategory split, and merchant breakdown."
+          )
+        }
+        actions={
+          <Link
+            to="/"
+            className="btn quiet"
+            style={{
+              height: 36,
+              minHeight: 36,
+              padding: "0 14px",
+              borderRadius: "var(--radius-md)",
+              fontSize: "0.84rem",
+              fontWeight: 600,
+              border: "1px solid var(--border)",
+              background: "var(--surface)",
+              color: "var(--ink-secondary)",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              textDecoration: "none",
+            }}
+          >
+            <span>←</span>
+            <span>Overview</span>
+          </Link>
+        }
+      />
 
       <header className="category-analytics-header">
-        {/* Compact Category Selector Header Card */}
+        {/* Category Selector Pill (height-matched with range selector) */}
         <button
           type="button"
           className="category-selector-btn"
           onClick={() => setIsPickerOpen(true)}
           aria-label={`Change Category, current: ${activeCategory?.name || "Category"}`}
         >
-          <div className="category-selector-main">
-            <div className="category-selector-icon-badge" aria-hidden="true">
+          <span className="category-selector-main">
+            <span className="category-selector-icon-badge" aria-hidden="true">
               {getCategoryIcon(activeCategory?.name || "", activeCategory?.expense_type)}
-            </div>
-            <div className="category-selector-info">
-              <div className="category-selector-title">
-                {activeCategory?.name || "Select Category"}
-              </div>
-              <div className="category-selector-meta">
-                <span className="category-type-tag">{expenseTypeLabel}</span>
-                <span className="category-meta-dot">·</span>
-                <span>{subcategoriesCount} {subcategoriesCount === 1 ? "subcategory" : "subcategories"}</span>
-              </div>
-            </div>
-          </div>
-          <div className="category-selector-chevron" aria-hidden="true">
+            </span>
+            <span className="category-selector-title">
+              {activeCategory?.name || "Select Category"}
+            </span>
+            <span className="category-selector-meta">
+              <span className="category-type-tag">{expenseTypeLabel}</span>
+              <span className="category-meta-dot">·</span>
+              <span>{subcategoriesCount} {subcategoriesCount === 1 ? "subcategory" : "subcategories"}</span>
+            </span>
+          </span>
+          <span className="category-selector-chevron" aria-hidden="true">
             ▾
-          </div>
+          </span>
         </button>
 
-        {/* 2. Compact Period Selector */}
-        <div className="category-period-controls">
-          <div
-            className="segmented-control category-range-segmented"
-            role="group"
-            aria-label="Select Period"
-          >
-            {(["1m", "3m", "6m", "12m", "ytd"] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                className={`btn quiet ${range === r ? "active" : ""}`}
-                onClick={() => handleRangeChange(r)}
-              >
-                {r.toUpperCase()}
-              </button>
-            ))}
-          </div>
-
-          {data && (
-            <div className="category-period-dates">
-              {formatDate(data.period.start)} – {formatDate(data.period.end)}
-            </div>
-          )}
+        {/* Period Range Selector Pill (height-matched with category selector) */}
+        <div
+          className="category-range-segmented"
+          role="group"
+          aria-label="Select Period"
+        >
+          {(["1m", "3m", "6m", "12m", "ytd"] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={`category-range-btn ${range === r ? "active" : ""}`}
+              onClick={() => handleRangeChange(r)}
+            >
+              {r.toUpperCase()}
+            </button>
+          ))}
         </div>
       </header>
 
@@ -390,46 +526,50 @@ export default function CategoryAnalyticsPage() {
           {/* ───────────────────────────────────────────────────────────── */}
           {/* 3. SUMMARY METRICS (3 COMPACT CARDS)                          */}
           {/* ───────────────────────────────────────────────────────────── */}
-          <section className="category-metrics-grid" aria-label="Category Key Metrics">
-            {/* Metric 1: Total Spend */}
-            <article className="category-metric-card">
-              <div className="category-metric-label">Total Spend</div>
-              <div className="category-metric-value category-spend-value">
-                {formatMoney(data.summary.period_total_spend)}
-              </div>
-              <div className="category-metric-hint">
-                {data.summary.period_change_pct != null ? (
-                  <span className={data.summary.period_change_pct > 0 ? "metric-delta down" : "metric-delta up"}>
-                    {data.summary.period_change_pct > 0 ? "↑" : "↓"} {Math.abs(data.summary.period_change_pct)}% {comparisonLabel}
+          <section
+            aria-label="Category Key Metrics"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+              gap: 16,
+              marginBottom: 24,
+            }}
+          >
+            <MetricCard
+              label="Total Spend"
+              value={formatMoney(data.summary.period_total_spend)}
+              delta={
+                data.summary.period_change_pct != null
+                  ? {
+                      value: `${Math.abs(data.summary.period_change_pct)}%`,
+                      isPositive: data.summary.period_change_pct <= 0,
+                      label: comparisonLabel,
+                    }
+                  : undefined
+              }
+              valueColor="var(--accent-orange)"
+            />
+
+            <MetricCard
+              label="Average / Median Ticket"
+              value={
+                <>
+                  {formatMoney(data.summary.avg_ticket)}{" "}
+                  <span style={{ fontSize: "0.85rem", color: "var(--ink-muted)", fontWeight: 500 }}>
+                    / {formatMoney(data.summary.median_ticket)}
                   </span>
-                ) : (
-                  <span>{comparisonLabel} —</span>
-                )}
-              </div>
-            </article>
+                </>
+              }
+              hint={`${data.summary.transaction_count} qualifying transactions`}
+            />
 
-            {/* Metric 2: Ticket Size (Avg / Median) */}
-            <article className="category-metric-card">
-              <div className="category-metric-label">Average / Median Ticket</div>
-              <div className="category-metric-value">
-                {formatMoney(data.summary.avg_ticket)}{" "}
-                <span className="category-metric-secondary">/ {formatMoney(data.summary.median_ticket)}</span>
-              </div>
-              <div className="category-metric-hint">
-                {data.summary.transaction_count} qualifying transactions
-              </div>
-            </article>
-
-            {/* Metric 3: Share of Living Spend */}
-            <article className="category-metric-card">
-              <div className="category-metric-label">Share of Living Spend</div>
-              <div className="category-metric-value category-share-value">
-                {(data.summary.share_of_living_spend * 100).toFixed(1)}%
-              </div>
-              <div className="category-metric-hint">
-                of total living expenses
-              </div>
-            </article>
+            <MetricCard
+              label="Share of Living Spend"
+              value={`${(data.summary.share_of_living_spend * 100).toFixed(1)}%`}
+              hint="of total living expenses in period"
+              valueColor="var(--accent-teal)"
+              variant="hero"
+            />
           </section>
 
           {/* ───────────────────────────────────────────────────────────── */}
@@ -476,328 +616,530 @@ export default function CategoryAnalyticsPage() {
           {/* ───────────────────────────────────────────────────────────── */}
           {/* 5. MONTHLY SPEND TREND & SELECTED MONTH DETAIL                 */}
           {/* ───────────────────────────────────────────────────────────── */}
-          <section className="panel category-trend-panel">
+          <SurfaceCard variant="standard" padding="lg" className="category-trend-panel" style={{ marginBottom: 24 }}>
             <div className="category-trend-header">
-              <div>
+              <div className="category-trend-heading">
                 <h2 className="category-trend-title">Monthly Spend Trend</h2>
                 <p className="category-trend-subtitle">
-                  Monthly spend distribution across subcategories.
+                  {focusedSubcatMeta ? (
+                    <>
+                      Focusing <strong>{focusedSubcatMeta.name}</strong> ·{" "}
+                      {formatMoney(focusedSubcatMeta.spend)} (
+                      {(focusedSubcatMeta.share_of_category * 100).toFixed(0)}% of category)
+                    </>
+                  ) : (
+                    <>
+                      Monthly spend distribution across subcategories · Avg{" "}
+                      <span className="tabular-nums">{formatMoney(Math.round(periodAvg))}/mo</span>
+                    </>
+                  )}
                 </p>
               </div>
 
-              {/* View Toggle */}
-              <div className="segmented-control category-view-toggle" role="group" aria-label="Chart view mode">
-                <button
-                  type="button"
-                  className={`btn quiet ${viewMode === "stacked" ? "active" : ""}`}
-                  onClick={() => setViewMode("stacked")}
-                >
-                  Stacked
-                </button>
-                <button
-                  type="button"
-                  className={`btn quiet ${viewMode === "line" ? "active" : ""}`}
-                  onClick={() => setViewMode("line")}
-                >
-                  Trajectory
-                </button>
-              </div>
-            </div>
-
-            {/* Subcategory Color Legend */}
-            <div className="category-legend-strip">
-              {data.subcategories.map((sub) => {
-                const color = subcatColors.get(sub.id) || "#64748b";
-                const isHovered = hoveredSubcat === sub.id;
-                return (
-                  <div
-                    key={sub.id}
-                    className={`category-legend-item ${hoveredSubcat && !isHovered ? "dimmed" : ""} ${isHovered ? "active" : ""}`}
-                    onMouseEnter={() => setHoveredSubcat(sub.id)}
-                    onMouseLeave={() => setHoveredSubcat(null)}
-                    onClick={() => setHoveredSubcat(hoveredSubcat === sub.id ? null : sub.id)}
-                  >
-                    <span className="category-legend-dot" style={{ background: color }} />
-                    <span className="category-legend-name">{sub.name}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Scrollable Chart Canvas Container */}
-            <div className="category-chart-scroll-wrap" ref={chartScrollRef}>
-              {viewMode === "stacked" ? (
-                <div
-                  className="category-stacked-chart"
-                  style={{
-                    maxWidth: Math.min(960, Math.max(340, data.trend.length * 130)),
-                    minWidth: Math.max(340, data.trend.length * 56),
-                  }}
-                >
-                  {data.trend.map((month) => {
-                    const monthTotal = month.total;
-                    const heightPct = maxTrendTotal > 0 ? (monthTotal / maxTrendTotal) * 100 : 0;
-                    const isSelected = selectedMonth?.month === month.month;
-
-                    return (
-                      <div
-                        key={month.month}
-                        className={`category-bar-col ${isSelected ? "selected" : ""}`}
-                        onClick={() => setSelectedMonth(month)}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`Month ${formatMonthLabelLong(month.month)}: ${formatMoney(month.total)}`}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setSelectedMonth(month);
-                          }
-                        }}
-                      >
-                        {/* High contrast pill badge on top of bar */}
-                        <div className={`category-bar-badge ${isSelected ? "active" : ""}`}>
-                          {formatMoney(month.total, "INR").replace(".00", "")}
-                        </div>
-
-                        {/* Stacked Bar Pillar */}
-                        <div
-                          className={`category-bar-pillar ${isSelected ? "active" : ""}`}
-                          style={{ height: `${Math.max(6, heightPct)}%` }}
-                        >
-                          {month.subcategories.map((sub) => {
-                            const subPct = monthTotal > 0 ? (sub.spend / monthTotal) * 100 : 0;
-                            if (subPct <= 0) return null;
-                            const color = subcatColors.get(sub.id) || "#94a3b8";
-                            const isSubDimmed = hoveredSubcat && hoveredSubcat !== sub.id;
-
-                            return (
-                              <div
-                                key={sub.id}
-                                style={{
-                                  height: `${subPct}%`,
-                                  background: color,
-                                  opacity: isSubDimmed ? 0.20 : 1,
-                                  transition: "opacity 0.2s ease",
-                                }}
-                                title={`${sub.name}: ${formatMoney(sub.spend)}`}
-                              />
-                            );
-                          })}
-                        </div>
-
-                        {/* X-Axis Month Label */}
-                        <div className={`category-bar-label ${isSelected ? "active" : ""}`}>
-                          {formatMonthLabelShort(month.month)}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                /* High-Readability Smooth Line Trajectory Mode matching bar scale */
-                <div
-                  className="category-line-chart-wrap"
-                  style={{
-                    width: linePoints.width,
-                    minWidth: "100%",
-                    height: 250,
-                  }}
-                >
-                  <svg
-                    viewBox={`0 0 ${linePoints.width} ${linePoints.height}`}
-                    className="category-line-svg"
-                    style={{
-                      width: linePoints.width,
-                      height: 250,
-                      display: "block",
+              <div className="category-trend-controls">
+                {pinnedSubcat && (
+                  <button
+                    type="button"
+                    className="btn quiet category-filter-reset"
+                    onClick={() => {
+                      setPinnedSubcat(null);
+                      setHoveredSubcat(null);
                     }}
                   >
-                    <defs>
-                      <linearGradient id="lineGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.35" />
-                        <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.0" />
-                      </linearGradient>
-                    </defs>
+                    Clear filter ✕
+                  </button>
+                )}
 
-                    {/* Horizontal Reference Grid Lines */}
-                    {linePoints.gridTicks.map((tick, idx) => (
-                      <g key={idx}>
-                        <line
-                          x1="28"
-                          y1={tick.y}
-                          x2={linePoints.width - 28}
-                          y2={tick.y}
-                          stroke="var(--line)"
-                          strokeWidth="1"
-                          strokeDasharray="4 4"
-                          opacity="0.6"
-                        />
-                        <text
-                          x="24"
-                          y={tick.y + 3}
-                          textAnchor="end"
-                          fontSize={linePoints.isCompact ? "8.5" : "9.5"}
-                          fill="var(--ink-muted)"
-                          opacity="0.8"
-                        >
-                          {formatCompactMoney(tick.amount)}
-                        </text>
-                      </g>
-                    ))}
-
-                    {/* Smooth Area Gradient Fill */}
-                    {linePoints.dots.length > 1 && (
-                      <path
-                        d={linePoints.areaPath}
-                        fill="url(#lineGrad)"
-                      />
-                    )}
-
-                    {/* Smooth Spline Curve Stroke */}
-                    <path
-                      d={linePoints.path}
-                      fill="none"
-                      stroke="var(--accent)"
-                      strokeWidth="3.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-
-                    {/* Data Points with Badges */}
-                    {linePoints.dots.map((dot, idx) => {
-                      const isSelected = selectedMonth?.month === dot.month;
-                      const badgeW = linePoints.isCompact ? 48 : 56;
-                      const badgeH = 18;
-
-                      return (
-                        <g
-                          key={idx}
-                          onClick={() => setSelectedMonth(data.trend[idx])}
-                          style={{ cursor: "pointer" }}
-                          tabIndex={0}
-                          role="button"
-                          aria-label={`Month ${formatMonthLabelLong(dot.month)}: ${formatMoney(dot.total)}`}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              setSelectedMonth(data.trend[idx]);
-                            }
-                          }}
-                        >
-                          {/* Active Glowing Aura */}
-                          {isSelected && (
-                            <circle
-                              cx={dot.x}
-                              cy={dot.y}
-                              r="13"
-                              fill="var(--accent-soft)"
-                            />
-                          )}
-
-                          {/* Center Dot */}
-                          <circle
-                            cx={dot.x}
-                            cy={dot.y}
-                            r={isSelected ? 6.5 : 4.5}
-                            fill="var(--surface)"
-                            stroke="var(--accent)"
-                            strokeWidth={isSelected ? 3 : 2}
-                          />
-
-                          {/* Value Tag Badge */}
-                          <rect
-                            x={dot.x - badgeW / 2}
-                            y={dot.y - 25}
-                            width={badgeW}
-                            height={badgeH}
-                            rx="4"
-                            fill="var(--surface)"
-                            stroke={isSelected ? "var(--accent)" : "var(--line)"}
-                            strokeWidth={isSelected ? 1.5 : 1}
-                          />
-                          <text
-                            x={dot.x}
-                            y={dot.y - 12}
-                            textAnchor="middle"
-                            fontSize={linePoints.isCompact ? "9" : "10"}
-                            fontWeight={isSelected ? "700" : "600"}
-                            fill={isSelected ? "var(--accent)" : "var(--ink)"}
-                          >
-                            {formatMoney(dot.total, "INR").replace(".00", "")}
-                          </text>
-
-                          {/* X-Axis Month Label */}
-                          <text
-                            x={dot.x}
-                            y={linePoints.height - 12}
-                            textAnchor="middle"
-                            fontSize={linePoints.isCompact ? "10" : "11"}
-                            fontWeight={isSelected ? "700" : "500"}
-                            fill={isSelected ? "var(--accent)" : "var(--ink-muted)"}
-                          >
-                            {formatMonthLabelShort(dot.month)}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
-                </div>
-              )}
-            </div>
-
-            {/* 6. Selected Month Detail (Visually Connected Below Chart) */}
-            {selectedMonth && (
-              <div className="category-selected-month-card">
-                <div className="category-selected-month-header">
-                  <div className="category-selected-month-title">
-                    {formatMonthLabelLong(selectedMonth.month)} Total
-                  </div>
-                  <div className="category-selected-month-total">
-                    {formatMoney(selectedMonth.total)}
-                  </div>
-                </div>
-
-                <div className="category-selected-month-grid">
-                  {/* Sort by spend descending */}
-                  {[...selectedMonth.subcategories]
-                    .sort((a, b) => b.spend - a.spend)
-                    .map((s) => {
-                      const color = subcatColors.get(s.id) || "var(--accent)";
-                      const pct = selectedMonth.total > 0 ? (s.spend / selectedMonth.total) * 100 : 0;
-                      const isZero = s.spend === 0;
-
-                      return (
-                        <div
-                          key={s.id}
-                          className={`category-selected-sub-chip ${isZero ? "zero-spend" : ""}`}
-                        >
-                          <div className="category-selected-sub-left">
-                            <span
-                              className="category-selected-sub-dot"
-                              style={{ background: isZero ? "var(--ink-muted)" : color }}
-                            />
-                            <span className="category-selected-sub-name">
-                              {s.name}
-                            </span>
-                          </div>
-                          <div className="category-selected-sub-right">
-                            <span className="category-selected-sub-amt">{formatMoney(s.spend)}</span>
-                            <span className="category-selected-sub-pct">({pct.toFixed(0)}%)</span>
-                          </div>
-                        </div>
-                      );
-                    })}
+                {/* View Toggle matching Overview Hero Mode Pills */}
+                <div className="hero-mode-pills" role="group" aria-label="Chart view mode">
+                  <button
+                    type="button"
+                    className={`hero-mode-pill ${viewMode === "stacked" ? "active" : ""}`}
+                    onClick={() => setViewMode("stacked")}
+                  >
+                    Stacked
+                  </button>
+                  <button
+                    type="button"
+                    className={`hero-mode-pill ${viewMode === "line" ? "active" : ""}`}
+                    onClick={() => setViewMode("line")}
+                  >
+                    Trajectory
+                  </button>
                 </div>
               </div>
+            </div>
+
+            {/* Interactive Subcategory Filter Pills */}
+            {data.subcategories.length > 0 && (
+              <div className="category-legend-strip" role="list" aria-label="Subcategory breakdown filters">
+                {data.subcategories.map((sub) => {
+                  const color = subcatColors.get(sub.id) || "#64748b";
+                  const isActive = activeSubcat === sub.id;
+                  const isPinned = pinnedSubcat === sub.id;
+                  const isDimmed = Boolean(activeSubcat && !isActive);
+                  const sharePct = Math.round((sub.share_of_category || 0) * 100);
+
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      className={`category-legend-chip ${isDimmed ? "dimmed" : ""} ${isActive ? "active" : ""} ${isPinned ? "pinned" : ""}`}
+                      style={
+                        isActive
+                          ? {
+                              borderColor: color,
+                              background: `${color}14`,
+                            }
+                          : undefined
+                      }
+                      onMouseEnter={() => setHoveredSubcat(sub.id)}
+                      onMouseLeave={() => setHoveredSubcat(null)}
+                      onClick={() => setPinnedSubcat(pinnedSubcat === sub.id ? null : sub.id)}
+                      title={`Click to ${isPinned ? "clear filter" : `focus ${sub.name}`}`}
+                    >
+                      <span className="category-legend-dot" style={{ background: color }} />
+                      <span className="category-legend-name">{sub.name}</span>
+                      <span className="category-legend-share tabular-nums">{sharePct}%</span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
-          </section>
+
+            {/* Chart Stage */}
+            {data.trend.length === 0 ? (
+              <div className="empty" style={{ padding: "36px 0" }}>
+                No monthly spend history in this range.
+              </div>
+            ) : viewMode === "stacked" ? (
+              <div className="category-stacked-stage">
+                {/* Fixed Left Y-Axis Scale Rail */}
+                <div className="category-yaxis-rail" aria-hidden="true">
+                  {[...stackedScale.ticks].reverse().map((tick, idx) => (
+                    <span key={idx} className="category-yaxis-tick tabular-nums">
+                      {formatCompactMoney(tick)}
+                    </span>
+                  ))}
+                </div>
+
+                {/* Horizontally Scrollable Stacked Plot */}
+                <div className="category-chart-scroll-wrap category-chart-scroll-flex" ref={chartScrollRef}>
+                  <div
+                    className="category-stacked-plot"
+                    style={{
+                      minWidth: data.trend.length > 6 ? data.trend.length * 64 : undefined,
+                    }}
+                  >
+                    {/* Gridlines + Average Reference Layer */}
+                    <div className="category-grid-overlay" aria-hidden="true">
+                      <div className="category-grid-line" style={{ bottom: "100%" }} />
+                      <div className="category-grid-line" style={{ bottom: "66.666%" }} />
+                      <div className="category-grid-line" style={{ bottom: "33.333%" }} />
+                      <div className="category-grid-line category-grid-baseline" style={{ bottom: "0%" }} />
+                      {periodAvg > 0 && stackedScale.max > 0 && (
+                        <div
+                          className="category-avg-line"
+                          style={{
+                            bottom: `${Math.min(100, (periodAvg / stackedScale.max) * 100)}%`,
+                          }}
+                        >
+                          <span className="category-avg-pill tabular-nums">
+                            Avg {formatCompactMoney(periodAvg)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Bar Columns */}
+                    <div className="category-bars-row">
+                      {data.trend.map((month) => {
+                        const monthTotal = month.total;
+                        const heightPct = stackedScale.max > 0 ? (monthTotal / stackedScale.max) * 100 : 0;
+                        const isSelected = selectedMonth?.month === month.month;
+                        const isCompact = containerWidth < 460;
+                        const barBadgeText = isCompact
+                          ? formatCompactMoney(monthTotal)
+                          : formatMoney(monthTotal, "INR").replace(".00", "");
+
+                        return (
+                          <button
+                            key={month.month}
+                            type="button"
+                            className={`category-bar-col ${isSelected ? "selected" : ""}`}
+                            onClick={() => setSelectedMonth(month)}
+                            aria-label={`Month ${formatMonthLabelLong(month.month)}: ${formatMoney(month.total)}`}
+                            aria-pressed={isSelected}
+                          >
+                            <div className="category-bar-plot-area">
+                              <div
+                                className="category-bar-anchor"
+                                style={{ height: monthTotal > 0 ? `${Math.max(3, heightPct)}%` : "4px" }}
+                              >
+                                <span
+                                  className={`category-bar-badge tabular-nums ${isSelected ? "active" : ""}`}
+                                >
+                                  {barBadgeText}
+                                </span>
+
+                                <div
+                                  className={`category-bar-pillar ${isSelected ? "active" : ""} ${monthTotal <= 0 ? "empty" : ""}`}
+                                >
+                                  {monthTotal > 0 &&
+                                    month.subcategories.map((sub) => {
+                                      const subPct = (sub.spend / monthTotal) * 100;
+                                      if (subPct <= 0) return null;
+                                      const color = subcatColors.get(sub.id) || "#94a3b8";
+                                      const isSubDimmed = activeSubcat && activeSubcat !== sub.id;
+
+                                      return (
+                                        <div
+                                          key={sub.id}
+                                          className="category-bar-segment"
+                                          style={{
+                                            height: `${subPct}%`,
+                                            background: color,
+                                            opacity: isSubDimmed ? 0.14 : 1,
+                                          }}
+                                          title={`${sub.name}: ${formatMoney(sub.spend)}`}
+                                        />
+                                      );
+                                    })}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className={`category-bar-label ${isSelected ? "active" : ""}`}>
+                              <span>
+                                {isCompact
+                                  ? formatMonthLabelShort(month.month).split(" ")[0]
+                                  : formatMonthLabelShort(month.month)}
+                              </span>
+                              {isSelected && <span className="category-bar-active-dot" aria-hidden="true" />}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Smooth Line Trajectory Mode aligned to same design tokens & non-clipping Y-axis */
+              <div className="category-chart-scroll-wrap" ref={chartScrollRef}>
+                {(() => {
+                  const seriesColor =
+                    activeSubcat ? subcatColors.get(activeSubcat) || "var(--accent)" : "var(--accent)";
+                  const baselineY = linePoints.height - linePoints.paddingBottom;
+
+                  return (
+                    <div
+                      className="category-line-chart-wrap"
+                      style={{
+                        width: linePoints.width,
+                        minWidth: "100%",
+                        height: linePoints.height,
+                      }}
+                    >
+                      <svg
+                        viewBox={`0 0 ${linePoints.width} ${linePoints.height}`}
+                        className="category-line-svg"
+                        style={{
+                          width: linePoints.width,
+                          height: linePoints.height,
+                          display: "block",
+                        }}
+                      >
+                        <defs>
+                          <linearGradient id="catTrendAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={seriesColor} stopOpacity="0.24" />
+                            <stop offset="100%" stopColor={seriesColor} stopOpacity="0.01" />
+                          </linearGradient>
+                        </defs>
+
+                        {/* Horizontal Reference Gridlines */}
+                        {linePoints.gridTicks.map((tick, idx) => (
+                          <g key={idx}>
+                            <line
+                              x1={linePoints.paddingLeft - 6}
+                              y1={tick.y}
+                              x2={linePoints.width - 14}
+                              y2={tick.y}
+                              stroke="var(--line)"
+                              strokeWidth="1"
+                              strokeDasharray={idx === 0 ? undefined : "4 4"}
+                              opacity={idx === 0 ? "1" : "0.75"}
+                            />
+                            <text
+                              x={linePoints.paddingLeft - 12}
+                              y={tick.y + 3.5}
+                              textAnchor="end"
+                              fontSize="11"
+                              fontWeight="500"
+                              fill="var(--ink-muted)"
+                              style={{ fontVariantNumeric: "tabular-nums" }}
+                            >
+                              {formatCompactMoney(tick.amount)}
+                            </text>
+                          </g>
+                        ))}
+
+                        {/* Period Average Reference Line */}
+                        {linePoints.avgY !== null && (
+                          <g>
+                            <line
+                              x1={linePoints.paddingLeft - 6}
+                              y1={linePoints.avgY}
+                              x2={linePoints.width - 14}
+                              y2={linePoints.avgY}
+                              stroke="var(--ink-secondary)"
+                              strokeWidth="1.25"
+                              strokeDasharray="5 4"
+                              opacity="0.45"
+                            />
+                            <text
+                              x={linePoints.width - 16}
+                              y={linePoints.avgY - 5}
+                              textAnchor="end"
+                              fontSize="10"
+                              fontWeight="600"
+                              fill="var(--ink-secondary)"
+                              opacity="0.85"
+                              style={{ display: linePoints.isCompact ? "none" : undefined }}
+                            >
+                              Avg {formatCompactMoney(periodAvg)}
+                            </text>
+                          </g>
+                        )}
+
+                        {/* Area Fill & Spline */}
+                        {linePoints.dots.length > 1 && (
+                          <path d={linePoints.areaPath} fill="url(#catTrendAreaGrad)" />
+                        )}
+                        <path
+                          d={linePoints.path}
+                          fill="none"
+                          stroke={seriesColor}
+                          strokeWidth="2.75"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+
+                        {/* Data Points & Interactive Columns */}
+                        {linePoints.dots.map((dot, idx) => {
+                          const isSelected = selectedMonth?.month === dot.month;
+                          const labelText = linePoints.isCompact
+                            ? formatCompactMoney(dot.total)
+                            : formatMoney(dot.total, "INR").replace(".00", "");
+                          const badgeW = Math.max(linePoints.isCompact ? 42 : 54, labelText.length * 6.8 + 14);
+                          const badgeH = 20;
+                          const badgeY = Math.max(4, dot.y - 31);
+                          const monthAxisText = linePoints.isCompact
+                            ? formatMonthLabelShort(dot.month).split(" ")[0]
+                            : formatMonthLabelShort(dot.month);
+
+                          return (
+                            <g
+                              key={idx}
+                              onClick={() => setSelectedMonth(data.trend[idx])}
+                              style={{ cursor: "pointer" }}
+                              tabIndex={0}
+                              role="button"
+                              aria-label={`Month ${formatMonthLabelLong(dot.month)}: ${formatMoney(dot.total)}`}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setSelectedMonth(data.trend[idx]);
+                                }
+                              }}
+                            >
+                              {/* Wide hit target column */}
+                              <rect
+                                x={dot.x - 28}
+                                y={0}
+                                width={56}
+                                height={linePoints.height}
+                                fill="transparent"
+                              />
+
+                              {/* Vertical guide line on selected month */}
+                              {isSelected && (
+                                <line
+                                  x1={dot.x}
+                                  y1={dot.y + 6}
+                                  x2={dot.x}
+                                  y2={baselineY}
+                                  stroke={seriesColor}
+                                  strokeWidth="1.25"
+                                  strokeDasharray="3 3"
+                                  opacity="0.55"
+                                />
+                              )}
+
+                              {isSelected && (
+                                <circle cx={dot.x} cy={dot.y} r="11" fill={seriesColor} opacity="0.16" />
+                              )}
+
+                              <circle
+                                cx={dot.x}
+                                cy={dot.y}
+                                r={isSelected ? 5.5 : 4}
+                                fill="var(--surface)"
+                                stroke={seriesColor}
+                                strokeWidth={isSelected ? 2.75 : 2}
+                              />
+
+                              <rect
+                                x={dot.x - badgeW / 2}
+                                y={badgeY}
+                                width={badgeW}
+                                height={badgeH}
+                                rx="6"
+                                fill={isSelected ? seriesColor : "var(--surface)"}
+                                stroke={isSelected ? seriesColor : "var(--line)"}
+                                strokeWidth="1"
+                              />
+                              <text
+                                x={dot.x}
+                                y={badgeY + 13.5}
+                                textAnchor="middle"
+                                fontSize="10.5"
+                                fontWeight={isSelected ? "700" : "600"}
+                                fill={isSelected ? "#FFFFFF" : "var(--ink)"}
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
+                                {labelText}
+                              </text>
+
+                              <text
+                                x={dot.x}
+                                y={linePoints.height - 10}
+                                textAnchor="middle"
+                                fontSize="11"
+                                fontWeight={isSelected ? "700" : "500"}
+                                fill={isSelected ? "var(--accent)" : "var(--ink-muted)"}
+                              >
+                                {monthAxisText}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {/* 6. Selected Month Detail (Integrated Footer Card) */}
+            {selectedMonth &&
+              (() => {
+                const monthStart = `${selectedMonth.year}-${String(selectedMonth.month_num).padStart(2, "0")}-01`;
+                const lastDay = new Date(selectedMonth.year, selectedMonth.month_num, 0).getDate();
+                const monthEnd = `${selectedMonth.year}-${String(selectedMonth.month_num).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+                const totalTx = selectedMonth.subcategories.reduce((sum, s) => sum + (s.count || 0), 0);
+                const sortedSubs = [...selectedMonth.subcategories].sort((a, b) => b.spend - a.spend);
+                const activeSubs = sortedSubs.filter((s) => s.spend > 0);
+                const zeroSubs = sortedSubs.filter((s) => s.spend <= 0);
+                const deltaPct =
+                  periodAvg > 0 ? Math.round(((selectedMonth.total - periodAvg) / periodAvg) * 100) : null;
+
+                return (
+                  <div className="category-selected-month-card">
+                    <div className="category-selected-month-header">
+                      <div className="category-selected-month-left">
+                        <span className="category-selected-month-title">
+                          {formatMonthLabelLong(selectedMonth.month)} Breakdown
+                        </span>
+                        <span className="category-selected-meta-pill tabular-nums">
+                          {totalTx} {totalTx === 1 ? "tx" : "txs"}
+                        </span>
+                        {deltaPct !== null && (
+                          <span
+                            className={`category-selected-delta-pill tabular-nums ${
+                              deltaPct <= 0 ? "below" : "above"
+                            }`}
+                          >
+                            {deltaPct > 0 ? `▲ ${deltaPct}%` : `▼ ${Math.abs(deltaPct)}%`} vs avg
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="category-selected-month-right">
+                        <Link
+                          to={`/transactions?category_id=${encodeURIComponent(data.category.id)}&date_from=${monthStart}&date_to=${monthEnd}`}
+                          className="category-subtle-link"
+                        >
+                          View in ledger →
+                        </Link>
+                        <span className="category-selected-month-total tabular-nums">
+                          {formatMoney(selectedMonth.total)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {activeSubs.length > 0 ? (
+                      <div className="category-selected-month-grid">
+                        {activeSubs.map((s) => {
+                          const color = subcatColors.get(s.id) || "var(--accent)";
+                          const pct = selectedMonth.total > 0 ? (s.spend / selectedMonth.total) * 100 : 0;
+                          const isFocused = activeSubcat === s.id;
+                          const isDimmed = Boolean(activeSubcat && !isFocused);
+
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              className={`category-selected-sub-card ${isFocused ? "active" : ""} ${isDimmed ? "dimmed" : ""}`}
+                              onMouseEnter={() => setHoveredSubcat(s.id)}
+                              onMouseLeave={() => setHoveredSubcat(null)}
+                              onClick={() => setPinnedSubcat(pinnedSubcat === s.id ? null : s.id)}
+                            >
+                              <div className="category-selected-sub-top">
+                                <span className="category-selected-sub-left">
+                                  <span className="category-selected-sub-dot" style={{ background: color }} />
+                                  <span className="category-selected-sub-name">{s.name}</span>
+                                </span>
+                                <span className="category-selected-sub-right tabular-nums">
+                                  <span className="category-selected-sub-amt">{formatMoney(s.spend)}</span>
+                                  <span className="category-selected-sub-pct">({pct.toFixed(0)}%)</span>
+                                </span>
+                              </div>
+                              <div className="category-selected-sub-bar-track" aria-hidden="true">
+                                <div
+                                  className="category-selected-sub-bar-fill"
+                                  style={{
+                                    width: `${Math.max(4, pct)}%`,
+                                    background: color,
+                                  }}
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="category-selected-empty">
+                        No transactions recorded in {formatMonthLabelLong(selectedMonth.month)}.
+                      </div>
+                    )}
+
+                    {zeroSubs.length > 0 && activeSubs.length > 0 && (
+                      <div className="category-selected-zero-note">
+                        No spend this month: {zeroSubs.map((z) => z.name).join(", ")}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+          </SurfaceCard>
 
           {/* ───────────────────────────────────────────────────────────── */}
           {/* 7 & 8. TWO-COLUMN EXPLORATION: SUBCATEGORIES + TOP MERCHANTS */}
           {/* ───────────────────────────────────────────────────────────── */}
           <div className="category-exploration-grid">
             {/* Left: Subcategory Breakdown */}
-            <section className="panel category-subcats-panel">
+            <SurfaceCard variant="standard" padding="md" className="category-subcats-panel">
               <div className="category-panel-header">
                 <h3 className="category-panel-title">
                   Subcategory Breakdown
@@ -886,10 +1228,10 @@ export default function CategoryAnalyticsPage() {
                   View all subcategories in Ledger →
                 </Link>
               </div>
-            </section>
+            </SurfaceCard>
 
             {/* Right: Top Counterparties */}
-            <section className="panel category-merchants-panel">
+            <SurfaceCard variant="standard" padding="md" className="category-merchants-panel">
               <div className="category-panel-header">
                 <h3 className="category-panel-title">
                   Top Counterparties
@@ -916,8 +1258,8 @@ export default function CategoryAnalyticsPage() {
                 <p className="empty">No merchant counterparties recorded.</p>
               ) : (
                 <>
-                  {/* Desktop Table View */}
-                  <div className="category-merchants-desktop">
+                  {/* Desktop Table View with internal scrolling and sticky header */}
+                  <div className="category-merchants-desktop table-scroll-container table-scroll-compact">
                     <table className="table category-merchants-table">
                       <thead>
                         <tr>
@@ -999,13 +1341,13 @@ export default function CategoryAnalyticsPage() {
                   )}
                 </>
               )}
-            </section>
+            </SurfaceCard>
           </div>
 
           {/* ───────────────────────────────────────────────────────────── */}
           {/* 9. VERIFIED LEDGER AUDIT TRAIL BANNER                         */}
           {/* ───────────────────────────────────────────────────────────── */}
-          <div className="category-ledger-banner">
+          <SurfaceCard variant="subtle" padding="md" className="category-ledger-banner" style={{ marginTop: 24 }}>
             <div className="category-ledger-banner-left">
               <div className="category-ledger-icon-wrap" aria-hidden="true">
                 📋
@@ -1026,7 +1368,7 @@ export default function CategoryAnalyticsPage() {
             >
               Open in Transactions Ledger →
             </Link>
-          </div>
+          </SurfaceCard>
         </>
       ) : null}
 

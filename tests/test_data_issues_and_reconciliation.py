@@ -6,11 +6,15 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from mymonee.db.models import (
+    Category,
     CreditCardStatement,
+    Email,
+    FinancialEvent,
+    Posting,
     StatementTransaction,
     Transaction,
 )
-from mymonee.domain.enums import DataIssueStatus
+from mymonee.domain.enums import DataIssueStatus, EmailParseStatus, TransactionType
 from mymonee.services.data_issues import (
     flag_transaction_issue,
     flag_transactions_bulk,
@@ -205,3 +209,95 @@ def test_reconciliation_db_integration(db_session: Session) -> None:
     assert st1.match_status == "MATCHED"
     assert st1.matched_transaction_id == lt1.id
     assert st2.match_status == "UNMATCHED"
+
+
+def test_resolve_not_a_transaction_clears_flags_postings_and_statement_links(
+    db_session: Session,
+) -> None:
+    cat = Category(name="Test Promo Cat", slug="test-promo-cat")
+    email = Email(
+        id="email-promo-1",
+        thread_id="thread-1",
+        sender="promo@example.com",
+        subject="Special Offer",
+        received_at=datetime(2026, 11, 20, tzinfo=UTC),
+        parse_status=EmailParseStatus.PARSED,
+    )
+    event = FinancialEvent(event_type="expense", event_date=datetime(2026, 11, 20, tzinfo=UTC))
+    stmt = CreditCardStatement(
+        issuer="Axis Bank",
+        statement_type="BANK_ACCOUNT",
+        original_filename="stmt.pdf",
+        statement_date=datetime(2026, 11, 30, tzinfo=UTC),
+    )
+    db_session.add_all([cat, email, event, stmt])
+    db_session.flush()
+
+    tx = Transaction(
+        amount=Decimal("64.00"),
+        currency="INR",
+        direction="debit",
+        transaction_type=TransactionType.REFUND,
+        transaction_date=datetime(2026, 11, 20, tzinfo=UTC),
+        merchant_raw="PROMO TAX",
+        source="gmail:unknown",
+        source_email_id=email.id,
+        category_id=cat.id,
+        is_refund=True,
+        financial_event_id=event.id,
+    )
+    db_session.add(tx)
+    db_session.flush()
+
+    cat_posting = Posting(
+        event_id=event.id,
+        category_id=cat.id,
+        amount=Decimal("64.00"),
+        direction="credit",
+        posting_type="expense",
+    )
+    st = StatementTransaction(
+        statement_id=stmt.id,
+        transaction_date=datetime(2026, 11, 20, tzinfo=UTC),
+        description="SOME STATEMENT LINE",
+        amount=Decimal("64.00"),
+        matched_transaction_id=tx.id,
+        match_status="POSSIBLE_MATCH",
+        match_confidence=0.6,
+        match_reason="Amount match",
+    )
+    db_session.add_all([cat_posting, st])
+    db_session.commit()
+
+    issue = flag_transaction_issue(
+        db_session,
+        tx.id,
+        issue_type="not_a_transaction",
+        note="Marketing promo",
+    )
+    resolved = resolve_data_issues_bulk(
+        db_session,
+        issue_ids=[issue.id],
+        status=DataIssueStatus.RESOLVED,
+        resolved_note="Confirmed marketing email",
+    )
+    db_session.commit()
+
+    db_session.refresh(tx)
+    db_session.refresh(email)
+    db_session.refresh(st)
+    assert len(resolved) == 1
+    assert tx.transaction_type == TransactionType.NOT_A_TRANSACTION
+    assert tx.excludes_from_spending is True
+    assert tx.is_refund is False
+    assert tx.category_id is None
+    assert (tx.extra_json or {}).get("not_a_transaction") is True
+    assert email.parse_status == EmailParseStatus.SKIPPED
+    assert st.matched_transaction_id is None
+    assert st.match_status == "UNMATCHED"
+    remaining_cat_postings = (
+        db_session.query(Posting)
+        .filter(Posting.event_id == event.id, Posting.category_id.is_not(None))
+        .count()
+    )
+    assert remaining_cat_postings == 0

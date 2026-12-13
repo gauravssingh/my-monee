@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
+import SurfaceCard from "../components/common/SurfaceCard";
 
 const CURRENCIES = [
   { code: "INR", symbol: "₹", name: "Indian Rupee" },
@@ -405,7 +406,7 @@ export default function OnboardingPage() {
       {/* STEP 1: PROTECT YOUR FINANCIAL DATA */}
       {/* ========================================================================= */}
       {step === 1 && (
-        <div className="surface" style={{ padding: "32px 28px", borderRadius: "var(--radius-lg)", border: "1px solid var(--line)" }}>
+        <SurfaceCard variant="hero" padding="lg">
           <div style={{ marginBottom: 20 }}>
             <div style={{ fontSize: "1.8rem", marginBottom: 8 }}>🔒</div>
             <h2 style={{ fontSize: "1.35rem", fontWeight: 700, margin: 0 }}>Protect Your Financial Data</h2>
@@ -496,14 +497,14 @@ export default function OnboardingPage() {
               {saving ? "Saving…" : "Continue to Regional Settings →"}
             </button>
           </div>
-        </div>
+        </SurfaceCard>
       )}
 
       {/* ========================================================================= */}
       {/* STEP 2: REGIONAL SETTINGS */}
       {/* ========================================================================= */}
       {step === 2 && (
-        <div className="surface" style={{ padding: "32px 28px", borderRadius: "var(--radius-lg)", border: "1px solid var(--line)" }}>
+        <SurfaceCard variant="hero" padding="lg">
           <div style={{ marginBottom: 22 }}>
             <div style={{ fontSize: "1.8rem", marginBottom: 8 }}>🌍</div>
             <h2 style={{ fontSize: "1.35rem", fontWeight: 700, margin: 0 }}>Regional Settings</h2>
@@ -581,14 +582,14 @@ export default function OnboardingPage() {
               {saving ? "Saving…" : "Continue to Financial Inbox →"}
             </button>
           </div>
-        </div>
+        </SurfaceCard>
       )}
 
       {/* ========================================================================= */}
       {/* STEP 3: CONNECT FINANCIAL INBOX (OPTIONAL) */}
       {/* ========================================================================= */}
       {step === 3 && (
-        <div className="surface" style={{ padding: "32px 28px", borderRadius: "var(--radius-lg)", border: "1px solid var(--line)" }}>
+        <SurfaceCard variant="hero" padding="lg">
           <div style={{ marginBottom: 22 }}>
             <div style={{ fontSize: "1.8rem", marginBottom: 8 }}>✉️</div>
             <h2 style={{ fontSize: "1.35rem", fontWeight: 700, margin: 0 }}>Connect Your Financial Inbox</h2>
@@ -700,14 +701,14 @@ export default function OnboardingPage() {
               </button>
             </div>
           </div>
-        </div>
+        </SurfaceCard>
       )}
 
       {/* ========================================================================= */}
       {/* STEP 4: FINANCIAL DISCOVERY SCAN */}
       {/* ========================================================================= */}
       {step === 4 && (
-        <div className="surface" style={{ padding: "32px 28px", borderRadius: "var(--radius-lg)", border: "1px solid var(--line)" }}>
+        <SurfaceCard variant="hero" padding="lg">
           <div style={{ marginBottom: 22 }}>
             <div style={{ fontSize: "1.8rem", marginBottom: 8 }}>🔍</div>
             <h2 style={{ fontSize: "1.35rem", fontWeight: 700, margin: 0 }}>Financial Discovery</h2>
@@ -723,7 +724,7 @@ export default function OnboardingPage() {
             </div>
           ) : (
             <div style={{ marginBottom: 28 }}>
-              <div style={{ fontSize: "11px", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 12 }}>
+              <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 12 }}>
                 Recognized Institutions &amp; Channels ({institutions.length})
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
@@ -766,14 +767,14 @@ export default function OnboardingPage() {
               Configure Discovered Accounts →
             </button>
           </div>
-        </div>
+        </SurfaceCard>
       )}
 
       {/* ========================================================================= */}
       {/* STEP 5: CONFIGURE ACCOUNTS & RELATIONSHIPS */}
       {/* ========================================================================= */}
       {step === 5 && (
-        <div className="surface" style={{ padding: "32px 28px", borderRadius: "var(--radius-lg)", border: "1px solid var(--line)" }}>
+        <SurfaceCard variant="hero" padding="lg">
           <div style={{ marginBottom: 22 }}>
             <div style={{ fontSize: "1.8rem", marginBottom: 8 }}>🏦</div>
             <h2 style={{ fontSize: "1.35rem", fontWeight: 700, margin: 0 }}>Configure Accounts &amp; Relationships</h2>
@@ -914,14 +915,14 @@ export default function OnboardingPage() {
               {saving ? "Saving…" : "Continue to Historical Import →"}
             </button>
           </div>
-        </div>
+        </SurfaceCard>
       )}
 
       {/* ========================================================================= */}
       {/* STEP 6: HISTORICAL IMPORT & CALIBRATION COMPLETE */}
       {/* ========================================================================= */}
       {step === 6 && (
-        <div className="surface" style={{ padding: "32px 28px", borderRadius: "var(--radius-lg)", border: "1px solid var(--line)" }}>
+        <SurfaceCard variant="hero" padding="lg">
           {!calibrationDone ? (
             <div>
               <div style={{ marginBottom: 22 }}>
@@ -1050,7 +1051,7 @@ export default function OnboardingPage() {
               </div>
             </div>
           )}
-        </div>
+        </SurfaceCard>
       )}
     </div>
   );
