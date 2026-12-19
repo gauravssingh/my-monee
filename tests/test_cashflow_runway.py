@@ -578,3 +578,142 @@ def test_balance_reconciliation_bridge_retires_when_pending_statement_validates(
     after = calculate_ledger_balances(db_session)
     axis_after = next(a for a in after.accounts if a.name == "Axis Bank")
     assert float(axis_after.current_balance) == 225502.00
+
+
+def test_near_full_cc_payment_reduces_statement_due_and_carryover_safe_to_spend(
+    db_session: Session,
+) -> None:
+    """Explicit card-targeted payments slightly below statement due must reconcile against the open
+    statement so Safe-to-Spend does not double-count cash outflow + full statement due."""
+    from mymonee.services.credit_cards import reconcile_credit_card_payments
+
+    income_cat_id = db_session.scalar(select(Category.id).where(Category.slug == "income"))
+    salary_sub_id = db_session.scalar(select(Subcategory.id).where(Subcategory.slug == "salary"))
+
+    axis = Account(
+        name="Axis Bank",
+        account_type="bank",
+        is_asset=True,
+        is_liability=False,
+        opening_balance=160000.0,
+        cash_role="operating",
+    )
+    magnus = Account(
+        name="Axis Bank Magnus Credit Card",
+        account_type="credit_card",
+        is_asset=False,
+        is_liability=True,
+        card_last4="7357",
+        billing_cycle_start_day=24,
+        billing_cycle_end_day=18,
+        statement_release_day=18,
+        payment_due_day=7,
+    )
+    db_session.add_all([axis, magnus])
+    db_session.flush()
+
+    stmt = CreditCardStatement(
+        account_id=magnus.id,
+        issuer="AXIS",
+        statement_type="CREDIT_CARD",
+        card_last4="7357",
+        statement_date=datetime(2026, 12, 18, tzinfo=UTC),
+        statement_period_start=datetime(2026, 11, 24, tzinfo=UTC),
+        statement_period_end=datetime(2026, 12, 18, tzinfo=UTC),
+        payment_due_date=datetime(2027, 1, 7, tzinfo=UTC),
+        total_amount_due=145593.66,
+        original_filename="magnus_dec.pdf",
+        status="VALIDATED",
+    )
+    db_session.add(stmt)
+    db_session.flush()
+    db_session.add(StatementSummary(statement_id=stmt.id, total_due=Decimal("145593.66")))
+
+    def _add_post(
+        acc: Account,
+        dt: datetime,
+        amt: float,
+        direction: str,
+        tx_type: str,
+        desc: str,
+        *,
+        cat_id: str | None = None,
+        sub_id: str | None = None,
+    ):
+        ev = FinancialEvent(event_type="transaction", event_date=dt, description=desc)
+        db_session.add(ev)
+        db_session.flush()
+        db_session.add(
+            Posting(
+                event_id=ev.id,
+                account_id=acc.id,
+                amount=amt,
+                direction=direction,
+                posting_type="asset_decrease" if acc.is_asset else "liability_increase",
+            )
+        )
+        db_session.add(
+            Transaction(
+                financial_event_id=ev.id,
+                source="gmail",
+                transaction_date=dt,
+                amount=amt,
+                direction=direction,
+                transaction_type=tx_type,
+                merchant_raw=desc,
+                merchant_normalized=desc,
+                description=desc,
+                category_id=cat_id,
+                subcategory_id=sub_id,
+                is_transfer=(tx_type == "transfer"),
+                excludes_from_spending=(tx_type == "transfer"),
+            )
+        )
+
+    # Income anchor so salary cycle resolves cleanly
+    _add_post(
+        axis,
+        datetime(2026, 11, 29, 22, 0, tzinfo=UTC),
+        289710.0,
+        "credit",
+        "income",
+        "Salary",
+        cat_id=income_cat_id,
+        sub_id=salary_sub_id,
+    )
+    # Near-full payment (-38.48 difference vs statement due) + new post-statement spend
+    _add_post(
+        axis,
+        datetime(2026, 12, 19, 13, 0, tzinfo=UTC),
+        145555.18,
+        "debit",
+        "transfer",
+        "CreditCard Payment XX 7357",
+    )
+    _add_post(
+        magnus,
+        datetime(2026, 12, 19, 18, 0, tzinfo=UTC),
+        570.0,
+        "debit",
+        "purchase",
+        "M S Aparna",
+    )
+    db_session.commit()
+
+    recon = reconcile_credit_card_payments(db_session, apply_classification=False)
+    stmt_rec = recon.statements_by_id[stmt.id]
+    assert stmt_rec.paid_amount == Decimal("145555.18")
+    assert stmt_rec.payment_status == "PARTIAL"
+
+    rw = compute_cashflow_runway(
+        db_session, year=2026, month=12, now=datetime(2026, 12, 19, 21, 0, tzinfo=UTC)
+    )
+    magnus_route = next(
+        r for r in rw["card_routes"] if r["account_name"] == "Axis Bank Magnus Credit Card"
+    )
+    assert magnus_route["unpaid_statement_due"] == 38.48
+    assert magnus_route["current_balance"] == 608.48
+    assert magnus_route["expected_cash_amount"] == 608.48
+    assert rw["commitments"]["post_salary_cc_carryover"] == 608.48
+    assert rw["runway"]["carryover_safe"] > 150000.0
+    assert rw["runway"]["free_two_months"] > 150000.0
