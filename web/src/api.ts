@@ -286,6 +286,10 @@ export type Bill = {
   cycle_spend?: number | null;
   projected_emi_amount?: number | null;
   projected_emi_count?: number | null;
+  projected_fuel_surcharge?: number | null;
+  projected_fuel_rebate?: number | null;
+  projected_fuel_net_adjustment?: number | null;
+  projected_fuel_tx_count?: number | null;
   running_balance?: number | null;
   cycle_tx_count?: number | null;
   cycle_start?: string | null;
@@ -336,6 +340,10 @@ export type CashflowCardRoute = {
   unpaid_statement_due: number;
   projected_emi_amount: number;
   projected_emi_count: number;
+  projected_fuel_surcharge?: number;
+  projected_fuel_rebate?: number;
+  projected_fuel_net_adjustment?: number;
+  projected_fuel_tx_count?: number;
   expected_cash_amount: number;
   current_bill_already_paid: boolean;
   next_release_date?: string | null;
@@ -383,6 +391,8 @@ export type CashflowRunway = {
     remaining_pre_salary_due: number;
     post_salary_cc_carryover: number;
     projected_emi_due: number;
+    projected_fuel_rebate_due?: number;
+    projected_fuel_net_due?: number;
     next_month_fixed_baseline: number;
     upcoming_fixed_bills: CashflowUpcomingFixedBill[];
   };

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -717,3 +718,283 @@ def test_near_full_cc_payment_reduces_statement_due_and_carryover_safe_to_spend(
     assert rw["commitments"]["post_salary_cc_carryover"] == 608.48
     assert rw["runway"]["carryover_safe"] > 150000.0
     assert rw["runway"]["free_two_months"] > 150000.0
+
+
+def test_cashflow_runway_projects_axis_fuel_rebate_and_slab_limits(db_session):
+    from mymonee.db.models import Category, Subcategory
+    from mymonee.services.credit_cards import compute_credit_card_recurring_bills
+
+    axis_bank = Account(
+        name="Axis Bank",
+        account_type="bank",
+        is_asset=True,
+        is_liability=False,
+        cash_role="operating",
+        opening_balance=100000.0,
+    )
+    rewards = Account(
+        name="Axis Bank Rewards Credit Card",
+        account_type="credit_card",
+        card_last4="4951",
+        is_asset=False,
+        is_liability=True,
+        billing_cycle_start_day=12,
+        billing_cycle_end_day=10,
+        statement_release_day=10,
+        payment_due_day=30,
+    )
+    db_session.add_all([axis_bank, rewards])
+    db_session.flush()
+
+    fuel_cat = db_session.scalar(select(Category).where(Category.slug == "fuel"))
+    income_cat = db_session.scalar(select(Category).where(Category.slug == "income"))
+    salary_sub = db_session.scalar(select(Subcategory).where(Subcategory.slug == "salary"))
+
+    def _add_post(
+        acc: Account,
+        dt: datetime,
+        amt: float,
+        direction: str,
+        tx_type: str,
+        desc: str,
+        *,
+        cat_id=None,
+        sub_id=None,
+    ):
+        ev = FinancialEvent(event_date=dt, event_type=tx_type, status="confirmed", source="gmail")
+        db_session.add(ev)
+        db_session.flush()
+        db_session.add(
+            Posting(
+                event_id=ev.id,
+                account_id=acc.id,
+                direction=direction,
+                amount=amt,
+                posting_type=(
+                    "asset_increase"
+                    if (acc.is_asset and direction == "credit")
+                    else (
+                        "asset_decrease"
+                        if acc.is_asset
+                        else (
+                            "liability_decrease" if direction == "credit" else "liability_increase"
+                        )
+                    )
+                ),
+            )
+        )
+        db_session.add(
+            Transaction(
+                financial_event_id=ev.id,
+                source="gmail",
+                transaction_date=dt,
+                amount=amt,
+                direction=direction,
+                transaction_type=tx_type,
+                merchant_raw=desc,
+                merchant_normalized=desc,
+                description=desc,
+                category_id=cat_id,
+                subcategory_id=sub_id,
+                is_transfer=(tx_type == "transfer"),
+                excludes_from_spending=(tx_type == "transfer"),
+            )
+        )
+
+    _add_post(
+        axis_bank,
+        datetime(2026, 11, 30, 10, 0, tzinfo=UTC),
+        250000.0,
+        "credit",
+        "income",
+        "Salary",
+        cat_id=income_cat.id if income_cat else None,
+        sub_id=salary_sub.id if salary_sub else None,
+    )
+    # Eligible fill: ₹3,845.54 POS -> +1.18% surcharge ₹45.38 -> est billed ₹3,890.92 -> 0.98901% rebate ₹38.48 (net +₹6.90)
+    _add_post(
+        rewards,
+        datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        3845.54,
+        "debit",
+        "purchase",
+        "ELITE FUEL",
+        cat_id=fuel_cat.id if fuel_cat else None,
+    )
+    # Out-of-slab fill (< ₹400): ₹366.74 POS -> +1.18% surcharge ₹4.33, ₹0.00 rebate (net +₹4.33)
+    _add_post(
+        rewards,
+        datetime(2026, 12, 16, 10, 0, tzinfo=UTC),
+        366.74,
+        "debit",
+        "purchase",
+        "ELITE FUEL",
+        cat_id=fuel_cat.id if fuel_cat else None,
+    )
+    # Out-of-slab fill (> ₹4,000): ₹5,232.24 POS -> +1.18% surcharge ₹61.74, ₹0.00 rebate (net +₹61.74)
+    _add_post(
+        rewards,
+        datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+        5232.24,
+        "debit",
+        "purchase",
+        "SANDHYA FUEL",
+        cat_id=fuel_cat.id if fuel_cat else None,
+    )
+    db_session.commit()
+
+    rw = compute_cashflow_runway(
+        db_session, year=2026, month=12, now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    )
+    route = next(
+        r for r in rw["card_routes"] if r["account_name"] == "Axis Bank Rewards Credit Card"
+    )
+    assert route["projected_fuel_tx_count"] == 3
+    assert route["projected_fuel_surcharge"] == pytest.approx(111.45, abs=0.02)
+    assert route["projected_fuel_rebate"] == pytest.approx(38.48, abs=0.02)
+    assert route["projected_fuel_net_adjustment"] == pytest.approx(72.97, abs=0.02)
+    assert route["expected_cash_amount"] == pytest.approx(9444.52 + 72.97, abs=0.02)
+
+    bills = compute_credit_card_recurring_bills(db_session, 2026, 12)
+    bill = next(b for b in bills if b["account_id"] == rewards.id)
+    assert bill["projected_fuel_rebate"] == pytest.approx(38.48, abs=0.02)
+    assert bill["projected_fuel_net_adjustment"] == pytest.approx(72.97, abs=0.02)
+    assert bill["expected_amount"] == pytest.approx(9444.52 + 72.97, abs=0.02)
+
+
+def test_cashflow_runway_projects_scapia_full_fuel_waiver_before_and_after_refund(db_session):
+    from mymonee.db.models import Category, Subcategory
+
+    axis_bank = Account(
+        name="Axis Bank",
+        account_type="bank",
+        is_asset=True,
+        is_liability=False,
+        cash_role="operating",
+        opening_balance=100000.0,
+    )
+    scapia = Account(
+        name="Scapia VISA Credit Card",
+        account_type="credit_card",
+        card_last4="0863",
+        is_asset=False,
+        is_liability=True,
+        billing_cycle_start_day=21,
+        billing_cycle_end_day=20,
+        statement_release_day=21,
+        payment_due_day=8,
+    )
+    db_session.add_all([axis_bank, scapia])
+    db_session.flush()
+
+    fuel_cat = db_session.scalar(select(Category).where(Category.slug == "fuel"))
+    income_cat = db_session.scalar(select(Category).where(Category.slug == "income"))
+    salary_sub = db_session.scalar(select(Subcategory).where(Subcategory.slug == "salary"))
+
+    def _add_post(
+        acc: Account,
+        dt: datetime,
+        amt: float,
+        direction: str,
+        tx_type: str,
+        desc: str,
+        *,
+        is_refund=False,
+        cat_id=None,
+        sub_id=None,
+    ):
+        ev = FinancialEvent(event_date=dt, event_type=tx_type, status="confirmed", source="gmail")
+        db_session.add(ev)
+        db_session.flush()
+        db_session.add(
+            Posting(
+                event_id=ev.id,
+                account_id=acc.id,
+                direction=direction,
+                amount=amt,
+                posting_type=(
+                    "asset_increase"
+                    if (acc.is_asset and direction == "credit")
+                    else (
+                        "asset_decrease"
+                        if acc.is_asset
+                        else (
+                            "liability_decrease" if direction == "credit" else "liability_increase"
+                        )
+                    )
+                ),
+            )
+        )
+        db_session.add(
+            Transaction(
+                financial_event_id=ev.id,
+                source="gmail",
+                transaction_date=dt,
+                amount=amt,
+                direction=direction,
+                transaction_type=tx_type,
+                is_refund=is_refund,
+                merchant_raw=desc,
+                merchant_normalized=desc,
+                description=desc,
+                category_id=cat_id,
+                subcategory_id=sub_id,
+                is_transfer=(tx_type == "transfer"),
+                excludes_from_spending=(tx_type == "transfer"),
+            )
+        )
+
+    _add_post(
+        axis_bank,
+        datetime(2026, 11, 30, 10, 0, tzinfo=UTC),
+        250000.0,
+        "credit",
+        "income",
+        "Salary",
+        cat_id=income_cat.id if income_cat else None,
+        sub_id=salary_sub.id if salary_sub else None,
+    )
+    _add_post(
+        scapia,
+        datetime(2026, 12, 3, 10, 0, tzinfo=UTC),
+        3211.93,
+        "debit",
+        "purchase",
+        "M/s Green Gas Hyderabad In",
+        cat_id=fuel_cat.id if fuel_cat else None,
+    )
+    db_session.commit()
+
+    # Before waiver email: +37.90 surcharge - 37.90 expected waiver = 0.0 net adjustment
+    rw_before = compute_cashflow_runway(
+        db_session, year=2026, month=12, now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    )
+    route_before = next(
+        r for r in rw_before["card_routes"] if r["account_name"] == "Scapia VISA Credit Card"
+    )
+    assert route_before["projected_fuel_surcharge"] == pytest.approx(37.90, abs=0.01)
+    assert route_before["projected_fuel_rebate"] == pytest.approx(37.90, abs=0.01)
+    assert route_before["projected_fuel_net_adjustment"] == pytest.approx(0.0, abs=0.01)
+    assert route_before["expected_cash_amount"] == pytest.approx(3211.93, abs=0.01)
+
+    # After waiver email arrives in ledger (reduces ledger balance to 3174.03 while statement still carries +37.90 surcharge)
+    _add_post(
+        scapia,
+        datetime(2026, 12, 5, 10, 0, tzinfo=UTC),
+        37.90,
+        "credit",
+        "refund",
+        "You've received a fuel surcharge waiver",
+        is_refund=True,
+    )
+    db_session.commit()
+
+    rw_after = compute_cashflow_runway(
+        db_session, year=2026, month=12, now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    )
+    route_after = next(
+        r for r in rw_after["card_routes"] if r["account_name"] == "Scapia VISA Credit Card"
+    )
+    assert route_after["current_balance"] == pytest.approx(3174.03, abs=0.01)
+    assert route_after["projected_fuel_net_adjustment"] == pytest.approx(37.90, abs=0.01)
+    assert route_after["expected_cash_amount"] == pytest.approx(3211.93, abs=0.01)

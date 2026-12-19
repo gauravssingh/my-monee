@@ -226,52 +226,22 @@ class AxisCreditCardParser(BaseStatementParser):
         )
 
         # 4. Extract Line Item Transactions
-        # Strategy A: Multi-line transaction pattern (Account Summary section)
-        # DATE \n DETAILS \n [CATEGORY \n] AMOUNT (Rs.) (Dr|Cr)
+        # Strategy A: Deterministic multi-line transaction scanner (Account Summary section)
+        # Layout per row:
+        #   DD/MM/YYYY
+        #   NARRATION [wrapped narration / (FX amount)]
+        #   [CATEGORY | blank space line]
+        #   AMOUNT (Dr|Cr)
         row_idx = 0
-        tx_multi_regex = re.compile(
-            r"(\d{2}[-/]\d{2}[-/]\d{4})\s*\n\s*([A-Za-z0-9\*\#\_\-\s\,\.\/]{3,80})\s*\n\s*(?:[A-Z\s]{3,30}\n\s*)?([0-9,]+\.\d{2})\s*(Dr|Cr)",
-            re.DOTALL | re.IGNORECASE,
-        )
-
-        # Look in Account Summary block / full text
         summary_section_idx = full_text.find("Account Summary")
         search_text = full_text[summary_section_idx:] if summary_section_idx != -1 else full_text
 
-        for m in tx_multi_regex.finditer(search_text):
-            dt_str, desc_raw, amt_str, dr_cr = m.groups()
-            sep = "/" if "/" in dt_str else "-"
-            try:
-                tx_date = datetime.strptime(dt_str, f"%d{sep}%m{sep}%Y").replace(tzinfo=UTC)
-            except ValueError:
-                continue
-
-            desc = " ".join(desc_raw.splitlines()).strip(" -|")
-            # Filter out false matches from header rows
-            if "statement generation date" in desc.lower() or "payment due date" in desc.lower():
-                continue
-
-            amt = clean_amount(amt_str) or 0.0
-            is_credit = (
-                dr_cr.lower() == "cr" or "payment" in desc.lower() or "refund" in desc.lower()
+        for tx_date, dt_str, desc, amt, dr_cr in self._parse_multiline_transactions(search_text):
+            lower_desc = desc.lower()
+            is_credit = dr_cr.lower() == "cr" or (
+                dr_cr.lower() != "dr" and ("payment" in lower_desc or "refund" in lower_desc)
             )
-
-            tx_type = "PURCHASE"
-            if (
-                "payment" in desc.lower()
-                or "thank you" in desc.lower()
-                or "mb payment" in desc.lower()
-            ):
-                tx_type = "PAYMENT"
-            elif "refund" in desc.lower() or "reversal" in desc.lower():
-                tx_type = "REFUND"
-            elif (
-                "gst" in desc.lower()
-                or "charge" in desc.lower()
-                or "fee" in desc.lower()
-                or "interest" in desc.lower()
-            ):
-                tx_type = "FEE"
+            tx_type = self._classify_transaction_type(lower_desc, is_credit=is_credit)
 
             row_idx += 1
             transactions.append(
@@ -284,7 +254,7 @@ class AxisCreditCardParser(BaseStatementParser):
                     transaction_type=tx_type,
                     source_page=1,
                     source_row=row_idx,
-                    raw_text=f"{dt_str} | {desc} | {amt_str} {dr_cr}",
+                    raw_text=f"{dt_str} | {desc} | {amt:,.2f} {dr_cr}",
                     attribution_status="EXACT",
                     statement_account_index=0,
                 )
@@ -428,3 +398,86 @@ class AxisCreditCardParser(BaseStatementParser):
                     continue
 
         return None
+
+    @staticmethod
+    def _classify_transaction_type(lower_desc: str, *, is_credit: bool) -> str:
+        """Map an Axis Credit Card statement row description into a normalized transaction type."""
+        if (
+            "gst" in lower_desc
+            or "charge" in lower_desc
+            or "fee" in lower_desc
+            or "interest" in lower_desc
+            or "dcc markup" in lower_desc
+        ):
+            return "FEE"
+        if "payment" in lower_desc or "thank you" in lower_desc or "mb payment" in lower_desc:
+            return "PAYMENT"
+        if (
+            "refund" in lower_desc
+            or "reversal" in lower_desc
+            or "rebate" in lower_desc
+            or "cashback" in lower_desc
+            or "waiver" in lower_desc
+            or is_credit
+        ):
+            return "REFUND"
+        return "PURCHASE"
+
+    @staticmethod
+    def _parse_multiline_transactions(
+        search_text: str,
+    ) -> list[tuple[datetime, str, str, float, str]]:
+        """Scan Axis Account Summary lines deterministically so short rows never merge across dates."""
+        date_line_rx = re.compile(r"^(\d{2}[-/]\d{2}[-/]\d{4})$")
+        amt_line_rx = re.compile(r"^([0-9,]+\.\d{2})\s+(Dr|Cr)$", re.IGNORECASE)
+        lines = [line.strip() for line in search_text.splitlines()]
+        results: list[tuple[datetime, str, str, float, str]] = []
+
+        idx = 0
+        while idx < len(lines):
+            date_match = date_line_rx.match(lines[idx])
+            if not date_match:
+                idx += 1
+                continue
+
+            dt_str = date_match.group(1)
+            sep = "/" if "/" in dt_str else "-"
+            try:
+                tx_date = datetime.strptime(dt_str, f"%d{sep}%m{sep}%Y").replace(tzinfo=UTC)
+            except ValueError:
+                idx += 1
+                continue
+
+            body: list[str] = []
+            matched_amt: tuple[float, str] | None = None
+            scan = idx + 1
+            while scan < len(lines) and scan <= idx + 6:
+                line = lines[scan]
+                if date_line_rx.match(line):
+                    # Abort before spanning into the next transaction row
+                    break
+                amt_match = amt_line_rx.match(line)
+                if amt_match:
+                    amt_val = clean_amount(amt_match.group(1))
+                    if amt_val is not None:
+                        matched_amt = (amt_val, amt_match.group(2))
+                    break
+                if line:
+                    body.append(line)
+                scan += 1
+
+            if matched_amt and body:
+                desc = re.sub(r"\s+", " ", " ".join(body)).strip(" -|")
+                lower_desc = desc.lower()
+                if (
+                    desc
+                    and "statement generation date" not in lower_desc
+                    and "payment due date" not in lower_desc
+                ):
+                    results.append((tx_date, dt_str, desc, matched_amt[0], matched_amt[1]))
+                    idx = scan + 1
+                    continue
+
+            idx += 1
+
+        return results

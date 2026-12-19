@@ -473,6 +473,13 @@ export default function BalanceHeroCard({
                                 {card.projected_emi_count ? ` · ${card.projected_emi_count} plan${card.projected_emi_count === 1 ? "" : "s"}` : ""}
                               </div>
                             )}
+                            {(card.projected_fuel_tx_count ?? 0) > 0 && (
+                              <div className="runway-router-emi-sub">
+                                {(card.projected_fuel_rebate ?? 0) > 0
+                                  ? `Est. fuel rebate −${formatMoney(card.projected_fuel_rebate ?? 0, currency)} (net ${(card.projected_fuel_net_adjustment ?? 0) >= 0 ? "+" : "−"}${formatMoney(Math.abs(card.projected_fuel_net_adjustment ?? 0), currency)})`
+                                  : `Est. fuel surcharge +${formatMoney(card.projected_fuel_surcharge ?? 0, currency)}`}
+                              </div>
+                            )}
                           </div>
 
                           <div className="runway-router-actions">

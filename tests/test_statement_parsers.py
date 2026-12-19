@@ -388,6 +388,73 @@ def test_axis_magnus_8104_statement_parser():
     assert result.accounts[0].attribution_confidence == "EXACT"
 
 
+def test_axis_credit_card_parser_preserves_short_rebates_gst_and_fx_parentheses():
+    axis_cc_text = (
+        "Axis Bank Magnus Credit Card Statement\n"
+        "Card Number: 529629******7357\n"
+        "Statement Date: 18/12/2026\n"
+        "Payment Due Date: 07/01/2027\n"
+        "Period: 24/11/2026 - 18/12/2026\n"
+        "Previous Balance\n"
+        "Payments\n"
+        "Credits\n"
+        "Purchases\n"
+        "Cash Advance\n"
+        "Other Debit&Charges\n"
+        "Total Payment Due\n"
+        "0.00\n"
+        "0.00\n"
+        "27.69\n"
+        "104,065.11\n"
+        "0.00\n"
+        "0.00\n"
+        "104,037.42 Dr\n"
+        "Account Summary\n"
+        "26/11/2026\n"
+        "DCC MARKUP\n"
+        " \n"
+        "55.31 Dr\n"
+        "26/11/2026\n"
+        "GST\n"
+        " \n"
+        "9.96 Dr\n"
+        "05/12/2026\n"
+        "FUEL CASHBACK REBATES\n"
+        " \n"
+        "27.69 Cr\n"
+        "06/12/2026\n"
+        "LIC,MUMBAI\n"
+        "INSURANCE\n"
+        "93,408.00 Dr\n"
+        "16/12/2026\n"
+        "SINGAPOR6182484519260,SINGAPORE ( SGD 149.30 )\n"
+        "AIRLINES\n"
+        "10,591.80 Dr"
+    )
+    pdf_bytes = _create_text_pdf([axis_cc_text])
+    doc_struct = load_pdf_structure(pdf_bytes)
+    result = AxisCreditCardParser().parse(doc_struct)
+
+    assert len(result.transactions) == 5
+    by_desc = [
+        (tx.description, tx.debit_amount, tx.credit_amount, tx.transaction_type)
+        for tx in result.transactions
+    ]
+    assert ("DCC MARKUP", 55.31, None, "FEE") in by_desc
+    assert ("GST", 9.96, None, "FEE") in by_desc
+    assert ("FUEL CASHBACK REBATES", None, 27.69, "REFUND") in by_desc
+    assert ("LIC,MUMBAI INSURANCE", 93408.0, None, "PURCHASE") in by_desc
+    assert (
+        "SINGAPOR6182484519260,SINGAPORE ( SGD 149.30 ) AIRLINES",
+        10591.80,
+        None,
+        "PURCHASE",
+    ) in by_desc
+
+    val_report = StatementValidator().validate(result)
+    assert val_report.status == "VALIDATED"
+
+
 # --- 4. Reconciliation & Liability Payment Engine Tests ---
 
 
