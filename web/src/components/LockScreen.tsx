@@ -3,20 +3,34 @@ import { api } from "../api";
 
 interface LockScreenProps {
   configured: boolean;
+  oidcEnabled?: boolean;
+  oidcOnly?: boolean;
+  providerName?: string | null;
+  oidcLoginUrl?: string | null;
+  initialError?: string | null;
   onAuthenticated: () => void;
 }
 
-export default function LockScreen({ configured, onAuthenticated }: LockScreenProps) {
+export default function LockScreen({
+  configured,
+  oidcEnabled = false,
+  oidcOnly = false,
+  providerName = "Pocket ID",
+  oidcLoginUrl = "/api/auth/oidc/login",
+  initialError = null,
+  onAuthenticated,
+}: LockScreenProps) {
   const [pin, setPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [loading, setLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    // Focus input on load
-    inputRef.current?.focus();
-  }, []);
+    if (!oidcOnly) {
+      inputRef.current?.focus();
+    }
+  }, [oidcOnly]);
 
   const handleUnlock = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -116,9 +130,39 @@ export default function LockScreen({ configured, onAuthenticated }: LockScreenPr
         </div>
 
         <h1 style={{ fontSize: "1.25rem", fontWeight: 700, margin: "0 0 20px 0", color: "var(--ink)" }}>
-          {!configured ? "Secure Your MyMonee" : "MyMonee is Locked"}
+          {oidcOnly
+            ? "Sign in to MyMonee"
+            : !configured
+              ? "Secure Your MyMonee"
+              : "MyMonee is Locked"}
         </h1>
 
+        {oidcEnabled && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: oidcOnly ? "0" : "18px" }}>
+            {error && oidcOnly && (
+              <div style={{ color: "var(--danger, #ef4444)", fontSize: "0.82rem", fontWeight: 600 }}>
+                {error}
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => {
+                window.location.assign(oidcLoginUrl || "/api/auth/oidc/login");
+              }}
+              style={{
+                padding: "14px 20px",
+                fontSize: "0.95rem",
+                fontWeight: 600,
+                width: "100%",
+              }}
+            >
+              Sign in with {providerName || "Pocket ID"}
+            </button>
+          </div>
+        )}
+
+        {!oidcOnly && (
         <form
           method="post"
           action="#"
@@ -260,9 +304,12 @@ export default function LockScreen({ configured, onAuthenticated }: LockScreenPr
             {loading ? "Unlocking…" : !configured ? "Save PIN & Unlock" : "Unlock MyMonee"}
           </button>
         </form>
+        )}
 
         <div style={{ marginTop: "24px", fontSize: "0.78rem", color: "var(--ink-muted)" }}>
-          🔒 Local-First Privacy · Saved directly in Safari Keychain
+          {oidcEnabled
+            ? `🔒 Protected by ${providerName || "Pocket ID"} Passkey SSO`
+            : "🔒 Local-First Privacy · Saved directly in Safari Keychain"}
         </div>
       </div>
     </div>

@@ -596,12 +596,6 @@ def compute_cashflow_runway(
             elif formal_due_date is not None:
                 habit_pay_date = formal_due_date
 
-        # Effective accrued balance hitting cash
-        if unpaid_stmt_due > 0:
-            active_due_amt = unpaid_stmt_due
-        else:
-            active_due_amt = max(current_bal, cycle_spend) + projected_emi_due
-
         # Default timing classification relative to next_salary_date
         if not cycle_known and unpaid_stmt_due <= 0:
             default_hits_pre_salary = False
@@ -616,6 +610,15 @@ def compute_cashflow_runway(
                 pay_ref is not None and pay_ref.date() <= next_salary_date.date()
             )
             timing_uncertain = False
+
+        # Effective accrued balance hitting cash: include post-statement balance for carryover cards
+        # so partial statement payments don't drop newly accrued unbilled charges.
+        if unpaid_stmt_due > 0:
+            active_due_amt = (
+                unpaid_stmt_due if default_hits_pre_salary else max(unpaid_stmt_due, current_bal)
+            )
+        else:
+            active_due_amt = max(current_bal, cycle_spend) + projected_emi_due
 
         formal_due_hits_pre_salary = bool(
             formal_due_date is not None and formal_due_date.date() <= next_salary_date.date()

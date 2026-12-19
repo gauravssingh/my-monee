@@ -40,6 +40,43 @@ DECLINED_ALERT = re.compile(
     re.IGNORECASE,
 )
 
+# Card alerts also quote the available and total credit limits. Those are never the
+# transaction amount: a "USD 12.74 spent" alert was once booked as INR 1,103,269.04
+# because parse_amount() took the first INR figure in the body.
+LIMIT_AMOUNT = re.compile(
+    r"(?:Available\s+Limit|Total\s+Credit\s+Limit)[^0-9]{0,20}(?:INR|Rs\.?|₹)\s*[0-9][0-9,]*\.?[0-9]*",
+    re.IGNORECASE,
+)
+CARD_CURRENCY = r"INR|USD|EUR|GBP|AED|SGD|CAD|AUD"
+LABELED_TX_AMOUNT = re.compile(
+    rf"Transaction\s+Amount\s*:?\s*(?:(?P<ccy>{CARD_CURRENCY})\s*)?(?P<amount>[0-9][0-9,]*\.?[0-9]*)",
+    re.IGNORECASE,
+)
+SUBJECT_SPEND_AMOUNT = re.compile(
+    rf"(?:(?P<ccy>{CARD_CURRENCY})\s*)?(?P<amount>[0-9][0-9,]*\.?[0-9]*)\s+spent\s+on\s+credit\s+card",
+    re.IGNORECASE,
+)
+INR_EQUIVALENT = re.compile(
+    r"(?:Amount\s+in\s+INR|INR\s+equivalent|Converted\s+amount)[^0-9]{0,20}"
+    r"(?:INR|Rs\.?|₹)\s*(?P<amount>[0-9][0-9,]*\.?[0-9]*)",
+    re.IGNORECASE,
+)
+
+
+def _credit_card_spend_amount(text: str, subject: str) -> tuple[Decimal | None, str]:
+    """Amount and currency of a card-spend alert, never a credit limit."""
+    bare = LIMIT_AMOUNT.sub(" ", text)
+    match = LABELED_TX_AMOUNT.search(bare) or SUBJECT_SPEND_AMOUNT.search(subject)
+    if match is None:
+        return parse_amount(bare), "INR"
+    currency = (match.group("ccy") or "INR").upper()
+    amount = Decimal(match.group("amount").replace(",", ""))
+    if currency != "INR":
+        equivalent = INR_EQUIVALENT.search(bare)
+        if equivalent:
+            return Decimal(equivalent.group("amount").replace(",", "")), "INR"
+    return amount, currency
+
 
 def is_axis_declined_alert(subject: str, text: str) -> bool:
     blob = f"{subject}\n{text}"
@@ -287,6 +324,7 @@ class AxisBankParser:
 
         direction = "credit"
         amount: Decimal | None = None
+        currency = "INR"
 
         if re.search(
             r"credit transaction alert|was credited|Amount Credited|credited with",
@@ -308,10 +346,10 @@ class AxisBankParser:
                 amount = Decimal(m.group(1).replace(",", ""))
         elif re.search(r"spent on credit card", subject, re.IGNORECASE):
             direction = "debit"
-            amount = parse_amount(text)
+            amount, currency = _credit_card_spend_amount(text, subject)
 
         if amount is None:
-            amount = parse_amount(text)
+            amount = parse_amount(LIMIT_AMOUNT.sub(" ", text))
         if amount is None or amount <= 0:
             return []
 
@@ -409,6 +447,26 @@ class AxisBankParser:
                 }
             )
 
+        if currency != "INR":
+            # The alert quotes the spend in a foreign currency with no INR equivalent.
+            # Booking it as INR would mean inventing an FX rate and silently corrupting
+            # every INR total, so keep the row visible but out of spending until it is
+            # reconciled against the statement or the merchant receipt.
+            enrichment.update(
+                {
+                    "excludes_from_spending": True,
+                    "needs_review": True,
+                    "classification_source": "unknown",
+                    "classification_confidence": 0.0,
+                    "classification_signals": {
+                        "parser": self.name,
+                        "rule": "axis_foreign_currency_card_spend",
+                        "currency": currency,
+                        "note": "No INR equivalent in the alert; excluded until reconciled",
+                    },
+                }
+            )
+
         desc = subject[:500] if subject else None
         if channel_ref and (not desc or "Transaction Alert" in desc or "alert" in desc.lower()):
             desc = f"Transaction Info: {channel_ref}"
@@ -419,7 +477,7 @@ class AxisBankParser:
         return [
             ParsedTransaction(
                 amount=amount,
-                currency="INR",
+                currency=currency,
                 direction=direction,
                 transaction_date=tx_date,
                 transaction_type=enrichment["transaction_type"],

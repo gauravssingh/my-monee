@@ -762,14 +762,72 @@ def reconcile_credit_card_payments(
         if not target_card:
             continue
 
+        tx_acc = tx_accs[0] if tx_accs else None
         tx_amt = Decimal(str(tx.amount))
+
+        # Match explicit card-targeted payments (including partial payments or small cashback/rounding
+        # variances > Rs 1) against the oldest open statement on that card within window.
+        matched_stmt: StatementDueRecord | None = None
+        for cand_stmt in sorted(
+            statements_by_account.get(target_card.id, []), key=lambda s: s.statement_date
+        ):
+            if cand_stmt.payment_status not in ("UNPAID", "PARTIAL"):
+                continue
+            if not _within_statement_window(tx.transaction_date, cand_stmt):
+                continue
+            if (
+                card_hint
+                and cand_stmt.card_last4
+                and card_hint != cand_stmt.card_last4
+                and card_hint in cc_by_last4
+            ):
+                continue
+            remaining_due = max(
+                Decimal(0),
+                cand_stmt.due_amount - cand_stmt.paid_amount - cand_stmt.in_cycle_credits,
+            )
+            if remaining_due <= Decimal(0) or tx_amt > remaining_due + Decimal("1.00"):
+                continue
+            matched_stmt = cand_stmt
+            break
+
+        matched_stmt_id = matched_stmt.statement_id if matched_stmt else None
+        if matched_stmt is not None:
+            remaining_before = max(
+                Decimal(0),
+                matched_stmt.due_amount - matched_stmt.paid_amount - matched_stmt.in_cycle_credits,
+            )
+            reason = (
+                "explicit_card_payment_partial"
+                if tx_amt + Decimal("1.00") < remaining_before
+                else "explicit_card_payment_matched"
+            )
+            payment_rec = MatchedCCPayment(
+                transaction_id=tx.id,
+                account_id=tx_acc.id if tx_acc else None,
+                account_name=tx_acc.name if tx_acc else tx.account,
+                amount=tx_amt,
+                transaction_date=_as_utc(tx.transaction_date),
+                direction=tx.direction,
+                description=tx.description,
+                merchant_raw=tx.merchant_raw,
+                match_reason=reason,
+                confidence=0.94,
+            )
+            if tx.direction == "debit":
+                matched_stmt.matched_debits.append(payment_rec)
+            else:
+                matched_stmt.matched_credits.append(payment_rec)
+        else:
+            reason = "explicit_card_payment_signal"
+
         if tx.direction == "debit":
             bank_payments_by_card.setdefault(target_card.id, []).append(
                 (
                     tx.id,
                     _as_utc(tx.transaction_date),
                     tx_amt,
-                    None,
+                    matched_stmt_id,
                     tx.financial_event_id or "",
                 )
             )
@@ -782,9 +840,9 @@ def reconcile_credit_card_payments(
                 "transaction": tx,
                 "target_card_account_id": target_card.id,
                 "target_card_last4": target_card.card_last4,
-                "matched_statement_id": None,
-                "match_reason": "explicit_card_payment_signal",
-                "confidence": 0.90,
+                "matched_statement_id": matched_stmt_id,
+                "match_reason": reason,
+                "confidence": 0.94 if matched_stmt_id else 0.90,
             }
         )
 

@@ -5,18 +5,28 @@ to let a data-quality problem (wrong amount, wrong date, an email parsed as a
 transaction when it isn't, ...) be recorded in a few seconds without stopping
 to fix it, then triaged later in bulk once the same root cause (a parser bug
 for one bank, a bad merchant match) has been found across many flags.
+
+Resolving a flag is the other half: for a field-level correction (wrong amount,
+date, merchant or direction) the user's `suggested_value` is written onto the
+transaction, so the ledger and every aggregate built on it agree with what the
+user confirmed.
 """
 
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from dateutil import parser as date_parser
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from mymonee.db.models import DataIssueFlag, Email, StatementTransaction, Transaction, utcnow
 from mymonee.domain.enums import DataIssueStatus, DataIssueType, EmailParseStatus, TransactionType
+from mymonee.merchants.normalize import normalize_merchant
 from mymonee.services.ledger import sync_transaction_postings
 
 VALID_ISSUE_TYPES = {member.value for member in DataIssueType}
@@ -219,6 +229,71 @@ def _unlink_statement_matches(session: Session, transaction_id: str) -> None:
         st.match_reason = None
 
 
+def _suggested_amount(raw: str) -> Decimal:
+    cleaned = raw.replace(",", "").replace("₹", "")
+    cleaned = re.sub(r"(?i)\b(?:inr|rs\.?)\b", "", cleaned).strip()
+    try:
+        value = Decimal(cleaned)
+    except InvalidOperation as exc:
+        raise HTTPException(
+            status_code=400, detail=f"suggested_value is not a valid amount: {raw!r}"
+        ) from exc
+    if not value.is_finite() or value <= 0:
+        raise HTTPException(status_code=400, detail=f"amount must be positive: {raw!r}")
+    return value
+
+
+def _suggested_date(raw: str, current: datetime) -> datetime:
+    text = raw.strip()
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            parsed = date_parser.parse(text, dayfirst=True)
+        except (ValueError, OverflowError) as exc:
+            raise HTTPException(
+                status_code=400, detail=f"suggested_value is not a valid date: {raw!r}"
+            ) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=current.tzinfo or UTC)
+    if (parsed.hour, parsed.minute, parsed.second) == (0, 0, 0):
+        # A bare date keeps the row's original time of day, so ordering within the day
+        # does not silently change when only the calendar date was corrected.
+        parsed = parsed.replace(hour=current.hour, minute=current.minute, second=current.second)
+    return parsed
+
+
+def _apply_suggested_value(tx: Transaction, issue: DataIssueFlag) -> bool:
+    """Write the user's suggested value onto the transaction.
+
+    Only the field-level issue types are applied. `not_a_transaction` and `duplicate`
+    carry their own side effects in `resolve_data_issues_bulk`.
+    """
+    raw = (issue.suggested_value or "").strip()
+    if not raw:
+        return False
+
+    if issue.issue_type == DataIssueType.WRONG_AMOUNT.value:
+        tx.amount = _suggested_amount(raw)
+    elif issue.issue_type == DataIssueType.WRONG_DATE.value:
+        tx.transaction_date = _suggested_date(raw, tx.transaction_date)
+    elif issue.issue_type == DataIssueType.WRONG_MERCHANT.value:
+        tx.merchant_raw = raw
+        tx.merchant_normalized = normalize_merchant(raw)
+    elif issue.issue_type == DataIssueType.WRONG_DIRECTION.value:
+        direction = raw.lower()
+        if direction not in {"debit", "credit"}:
+            raise HTTPException(
+                status_code=400, detail=f"direction must be debit or credit: {raw!r}"
+            )
+        tx.direction = direction
+    else:
+        return False
+
+    tx.updated_at = utcnow()
+    return True
+
+
 def resolve_data_issues_bulk(
     session: Session,
     *,
@@ -235,44 +310,56 @@ def resolve_data_issues_bulk(
         issue = session.get(DataIssueFlag, iid)
         if issue is None:
             continue
+
+        tx = (
+            session.get(Transaction, issue.transaction_id)
+            if status == DataIssueStatus.RESOLVED
+            else None
+        )
+        # Apply before touching the flag: an invalid suggestion aborts the request (the
+        # route rolls back), rather than leaving a resolved flag over an unfixed row.
+        applied = _apply_suggested_value(tx, issue) if tx is not None else False
+
         issue.status = status
         issue.resolved_at = utcnow() if status != DataIssueStatus.OPEN else None
         if resolved_note is not None:
             issue.resolved_note = resolved_note
 
         # When resolving, ensure the underlying transaction reflects the confirmed status
-        if status == DataIssueStatus.RESOLVED:
-            tx = session.get(Transaction, issue.transaction_id)
-            if tx is not None:
-                if issue.issue_type == DataIssueType.NOT_A_TRANSACTION.value:
-                    tx.category_id = None
-                    tx.subcategory_id = None
-                    tx.transaction_type = TransactionType.NOT_A_TRANSACTION
-                    tx.is_transfer = False
-                    tx.is_refund = False
-                    tx.excludes_from_spending = True
-                    tx.needs_review = False
-                    tx.user_verified = True
-                    tx.classification_source = "user"
-                    extra = dict(tx.extra_json or {})
-                    extra["not_a_transaction"] = True
-                    tx.extra_json = extra
-                    sync_transaction_postings(session, tx)
-                    tx.updated_at = utcnow()
-                    _unlink_statement_matches(session, tx.id)
-                    if tx.source_email_id:
-                        email = session.get(Email, tx.source_email_id)
-                        if email is not None:
-                            email.parse_status = EmailParseStatus.SKIPPED
-                            email.parse_error = "Marked by user as not a transaction email"
-                            email.updated_at = utcnow()
-                elif issue.issue_type == DataIssueType.DUPLICATE.value:
-                    tx.is_duplicate = True
-                    tx.excludes_from_spending = True
-                    tx.needs_review = False
-                    tx.user_verified = True
-                    tx.updated_at = utcnow()
-                    _unlink_statement_matches(session, tx.id)
+        if status == DataIssueStatus.RESOLVED and tx is not None:
+            if applied:
+                tx.user_verified = True
+                tx.needs_review = False
+                sync_transaction_postings(session, tx)
+            if issue.issue_type == DataIssueType.NOT_A_TRANSACTION.value:
+                tx.category_id = None
+                tx.subcategory_id = None
+                tx.transaction_type = TransactionType.NOT_A_TRANSACTION
+                tx.is_transfer = False
+                tx.is_refund = False
+                tx.excludes_from_spending = True
+                tx.needs_review = False
+                tx.user_verified = True
+                tx.classification_source = "user"
+                extra = dict(tx.extra_json or {})
+                extra["not_a_transaction"] = True
+                tx.extra_json = extra
+                sync_transaction_postings(session, tx)
+                tx.updated_at = utcnow()
+                _unlink_statement_matches(session, tx.id)
+                if tx.source_email_id:
+                    email = session.get(Email, tx.source_email_id)
+                    if email is not None:
+                        email.parse_status = EmailParseStatus.SKIPPED
+                        email.parse_error = "Marked by user as not a transaction email"
+                        email.updated_at = utcnow()
+            elif issue.issue_type == DataIssueType.DUPLICATE.value:
+                tx.is_duplicate = True
+                tx.excludes_from_spending = True
+                tx.needs_review = False
+                tx.user_verified = True
+                tx.updated_at = utcnow()
+                _unlink_statement_matches(session, tx.id)
 
         updated.append(issue)
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from mymonee.db.models import (
@@ -77,9 +79,122 @@ def test_data_issues_lifecycle(db_session: Session) -> None:
     assert resolved[0].status == DataIssueStatus.RESOLVED
     assert resolved[0].resolved_at is not None
 
+    # Only field-level flags write back; a duplicate flag's suggested amount stays inert.
+    db_session.refresh(tx)
+    assert tx.amount == Decimal("1500.00")
+
     # Verify open count decreased
     open_issues = list_data_issues(db_session, status="open")
     assert not any(item["id"] == issue.id for item in open_issues["items"])
+
+
+def test_resolving_wrong_amount_applies_the_suggested_value(db_session: Session) -> None:
+    tx = Transaction(
+        amount=Decimal("1103269.04"),
+        currency="INR",
+        direction="debit",
+        transaction_date=datetime(2026, 10, 19, tzinfo=UTC),
+        merchant_raw="OPENROUTER,",
+        merchant_normalized="Openrouter,",
+        needs_review=True,
+        source="gmail:test",
+    )
+    db_session.add(tx)
+    db_session.commit()
+
+    issue = flag_transaction_issue(
+        db_session,
+        tx.id,
+        issue_type="wrong_amount",
+        field_name="amount",
+        suggested_value="₹2,457.63",
+        note="Credit limit was parsed as the amount",
+    )
+    resolve_data_issues_bulk(
+        db_session,
+        issue_ids=[issue.id],
+        status=DataIssueStatus.RESOLVED,
+    )
+
+    db_session.refresh(tx)
+    assert tx.amount == Decimal("2457.63")
+    assert tx.needs_review is False
+    assert tx.user_verified is True
+
+
+def test_resolving_with_an_invalid_amount_leaves_the_ledger_untouched(
+    db_session: Session,
+) -> None:
+    tx = Transaction(
+        amount=Decimal("1500.00"),
+        currency="INR",
+        direction="debit",
+        transaction_date=datetime(2026, 8, 15, tzinfo=UTC),
+        source="gmail:test",
+    )
+    db_session.add(tx)
+    db_session.commit()
+    issue = flag_transaction_issue(
+        db_session,
+        tx.id,
+        issue_type="wrong_amount",
+        field_name="amount",
+        suggested_value="about 2k",
+    )
+
+    with pytest.raises(HTTPException) as excinfo:
+        resolve_data_issues_bulk(
+            db_session,
+            issue_ids=[issue.id],
+            status=DataIssueStatus.RESOLVED,
+        )
+
+    assert excinfo.value.status_code == 400
+    db_session.refresh(tx)
+    db_session.refresh(issue)
+    assert tx.amount == Decimal("1500.00")
+    assert issue.status == DataIssueStatus.OPEN
+
+
+def test_resolving_wrong_date_and_merchant_updates_the_row(db_session: Session) -> None:
+    tx = Transaction(
+        amount=Decimal("99.00"),
+        currency="INR",
+        direction="debit",
+        transaction_date=datetime(2026, 8, 15, 18, 30, tzinfo=UTC),
+        merchant_raw="PYU*SWIGGY",
+        merchant_normalized="Pyu*Swiggy",
+        source="gmail:test",
+    )
+    db_session.add(tx)
+    db_session.commit()
+
+    date_issue = flag_transaction_issue(
+        db_session,
+        tx.id,
+        issue_type="wrong_date",
+        field_name="transaction_date",
+        suggested_value="2026-08-12",
+    )
+    merchant_issue = flag_transaction_issue(
+        db_session,
+        tx.id,
+        issue_type="wrong_merchant",
+        field_name="merchant_raw",
+        suggested_value="Swiggy",
+    )
+    resolve_data_issues_bulk(
+        db_session,
+        issue_ids=[date_issue.id, merchant_issue.id],
+        status=DataIssueStatus.RESOLVED,
+    )
+
+    db_session.refresh(tx)
+    assert tx.transaction_date.date().isoformat() == "2026-08-12"
+    # A corrected calendar date keeps the original time of day.
+    assert (tx.transaction_date.hour, tx.transaction_date.minute) == (18, 30)
+    assert tx.merchant_raw == "Swiggy"
+    assert tx.merchant_normalized == "Swiggy"
 
 
 def test_flag_transactions_bulk(db_session: Session) -> None:
