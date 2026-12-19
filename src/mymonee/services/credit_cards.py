@@ -7,7 +7,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import select
@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from mymonee.classification.enrichment import resolve_category_ids
 from mymonee.db.models import (
     Account,
+    Category,
     CreditCardStatement,
     FinancialEvent,
     Posting,
@@ -1576,6 +1577,218 @@ def _project_statement_emi_amount(
     return forecast, forecast_count
 
 
+_FUEL_MERCHANT_RE = re.compile(
+    r"\b(?:fuel|fuels|petrol|petroleum|hpcl|iocl|bpcl|indian\s*oil|bharat\s*petro|filling|shell|nayara|green\s*gas)\b",
+    re.IGNORECASE,
+)
+_FUEL_WAIVER_TEXT_RE = re.compile(
+    r"(?:fuel.*(?:rebate|waiver|surcharge)|(?:surcharge|rebate).*waiver)",
+    re.IGNORECASE,
+)
+_TWO_DEC = Decimal("0.01")
+
+
+def _q2(value: Decimal) -> Decimal:
+    return value.quantize(_TWO_DEC, rounding=ROUND_HALF_UP)
+
+
+@dataclass(frozen=True)
+class FuelRebatePolicy:
+    """Empirically verified credit card fuel surcharge & rebate schedule."""
+
+    name: str
+    assumed_surcharge_rate: Decimal
+    rebate_rate_of_billed: Decimal
+    full_surcharge_waiver: bool = False
+    min_billed_amount: Decimal | None = None
+    max_billed_amount: Decimal | None = None
+
+
+_AXIS_FUEL_POLICY = FuelRebatePolicy(
+    name="Axis Fuel Rebate (0.989% on ₹400–₹4,000)",
+    assumed_surcharge_rate=Decimal("0.0118"),
+    rebate_rate_of_billed=Decimal("0.0098901"),
+    full_surcharge_waiver=False,
+    min_billed_amount=Decimal("400.00"),
+    max_billed_amount=Decimal("4000.00"),
+)
+_SCAPIA_FUEL_POLICY = FuelRebatePolicy(
+    name="Scapia Fuel Surcharge Waiver (100%)",
+    assumed_surcharge_rate=Decimal("0.0118"),
+    rebate_rate_of_billed=Decimal("0.011662"),
+    full_surcharge_waiver=True,
+)
+
+
+def resolve_card_fuel_policy(account: Account) -> FuelRebatePolicy | None:
+    """Return the issuer fuel surcharge rebate policy for a credit card account, if verified."""
+    hint = (account.name or "").lower()
+    if "axis" in hint:
+        return _AXIS_FUEL_POLICY
+    if "scapia" in hint or "federal" in hint:
+        return _SCAPIA_FUEL_POLICY
+    return None
+
+
+def _project_fuel_rebate_adjustments(
+    session: Session,
+    *,
+    account: Account,
+    account_ids: list[str],
+    records: list[tuple[CreditCardStatement, datetime, str | None]],
+    cycle_start: datetime,
+    cycle_end: datetime,
+    as_of: datetime,
+) -> dict[str, Any]:
+    """Estimate unbilled fuel surcharges minus expected rebates/waivers for unmatched POS fuel debits."""
+    zero = {
+        "projected_fuel_surcharge": Decimal(0),
+        "projected_fuel_rebate": Decimal(0),
+        "projected_fuel_net_adjustment": Decimal(0),
+        "projected_fuel_tx_count": 0,
+    }
+    policy = resolve_card_fuel_policy(account)
+    if policy is None or not account_ids:
+        return zero
+
+    latest_anchor: datetime | None = None
+    for _, anchor, _ in records:
+        if anchor <= as_of:
+            latest_anchor = anchor
+            break
+
+    if latest_anchor is not None:
+        window_start = datetime(
+            latest_anchor.year, latest_anchor.month, latest_anchor.day, tzinfo=UTC
+        ) + timedelta(days=1)
+    else:
+        window_start = cycle_start
+    window_end = max(cycle_end, as_of)
+
+    fuel_cat_id = session.scalar(select(Category.id).where(Category.slug == "fuel"))
+
+    rows = session.execute(
+        select(Transaction, FinancialEvent.event_date)
+        .distinct()
+        .join(FinancialEvent, FinancialEvent.id == Transaction.financial_event_id)
+        .join(Posting, Posting.event_id == FinancialEvent.id)
+        .where(
+            Posting.account_id.in_(account_ids),
+            Posting.direction == "debit",
+            Transaction.direction == "debit",
+            Transaction.is_duplicate.is_(False),
+            Transaction.source != "statement",
+            Transaction.transaction_type.notin_(
+                ["not_a_transaction", "declined", "transfer", "refund", "reversal"]
+            ),
+            FinancialEvent.event_date >= window_start,
+            FinancialEvent.event_date <= window_end,
+        )
+        .order_by(FinancialEvent.event_date.asc())
+    ).all()
+
+    candidate_txs: list[tuple[Transaction, datetime]] = []
+    for tx, ev_dt in rows:
+        is_fuel_cat = bool(fuel_cat_id and tx.category_id == fuel_cat_id)
+        text = f"{tx.merchant_raw or ''} {tx.description or ''}"
+        is_uncat_fuel = tx.category_id is None and bool(_FUEL_MERCHANT_RE.search(text))
+        if is_fuel_cat or is_uncat_fuel:
+            candidate_txs.append((tx, _as_utc(ev_dt)))
+
+    if not candidate_txs:
+        return zero
+
+    matched_ids = set(
+        session.scalars(
+            select(StatementTransaction.matched_transaction_id).where(
+                StatementTransaction.matched_transaction_id.in_([tx.id for tx, _ in candidate_txs])
+            )
+        ).all()
+    )
+    unbilled_fuels = [(tx, dt) for tx, dt in candidate_txs if tx.id not in matched_ids]
+    if not unbilled_fuels:
+        return zero
+
+    # Collect already-posted fuel rebate/waiver credits in this window (e.g. Scapia waiver emails)
+    credit_rows = session.execute(
+        select(Transaction, FinancialEvent.event_date)
+        .distinct()
+        .join(FinancialEvent, FinancialEvent.id == Transaction.financial_event_id)
+        .join(Posting, Posting.event_id == FinancialEvent.id)
+        .where(
+            Posting.account_id.in_(account_ids),
+            Posting.direction == "credit",
+            Transaction.is_duplicate.is_(False),
+            Transaction.transaction_type.notin_(["not_a_transaction", "declined", "transfer"]),
+            FinancialEvent.event_date >= window_start,
+            FinancialEvent.event_date <= window_end + timedelta(days=6),
+        )
+        .order_by(FinancialEvent.event_date.asc())
+    ).all()
+
+    posted_waivers: list[tuple[datetime, Decimal]] = []
+    for cr_tx, cr_dt in credit_rows:
+        if not (cr_tx.is_refund or str(cr_tx.transaction_type).lower() in ("refund", "reversal")):
+            continue
+        cr_text = f"{cr_tx.merchant_raw or ''} {cr_tx.description or ''}"
+        if _FUEL_WAIVER_TEXT_RE.search(cr_text):
+            posted_waivers.append((_as_utc(cr_dt), abs(Decimal(str(cr_tx.amount or 0)))))
+
+    used_waivers: set[int] = set()
+    total_surcharge = Decimal(0)
+    total_rebate = Decimal(0)
+    total_net = Decimal(0)
+
+    for tx, tx_dt in unbilled_fuels:
+        pos_amt = abs(Decimal(str(tx.amount or 0)))
+        if pos_amt <= 0:
+            continue
+
+        est_surcharge = _q2(pos_amt * policy.assumed_surcharge_rate)
+        est_billed = pos_amt + est_surcharge
+
+        eligible = True
+        if policy.min_billed_amount is not None and est_billed < policy.min_billed_amount:
+            eligible = False
+        if policy.max_billed_amount is not None and est_billed > policy.max_billed_amount:
+            eligible = False
+
+        if not eligible:
+            expected_rebate = Decimal("0.00")
+        elif policy.full_surcharge_waiver:
+            expected_rebate = est_surcharge
+        else:
+            expected_rebate = _q2(est_billed * policy.rebate_rate_of_billed)
+
+        already_posted = Decimal("0.00")
+        if expected_rebate > 0 and posted_waivers:
+            best_idx: int | None = None
+            for w_idx, (w_dt, w_amt) in enumerate(posted_waivers):
+                if w_idx in used_waivers:
+                    continue
+                delta_days = (w_dt.date() - tx_dt.date()).days
+                if 0 <= delta_days <= 6 and abs(w_amt - expected_rebate) <= max(
+                    Decimal("2.00"), expected_rebate * Decimal("0.25")
+                ):
+                    best_idx = w_idx
+                    break
+            if best_idx is not None:
+                used_waivers.add(best_idx)
+                already_posted = posted_waivers[best_idx][1]
+
+        pending_rebate = max(Decimal("0.00"), expected_rebate - already_posted)
+        total_surcharge += est_surcharge
+        total_rebate += expected_rebate
+        total_net += est_surcharge - pending_rebate
+
+    return {
+        "projected_fuel_surcharge": total_surcharge,
+        "projected_fuel_rebate": total_rebate,
+        "projected_fuel_net_adjustment": total_net,
+        "projected_fuel_tx_count": len(unbilled_fuels),
+    }
+
+
 def compute_credit_card_cycle_metrics(
     session: Session,
     *,
@@ -1654,6 +1867,15 @@ def compute_credit_card_cycle_metrics(
             cycle_end=cycle_end,
             as_of=ref_dt,
         )
+        fuel_proj = _project_fuel_rebate_adjustments(
+            session,
+            account=acc,
+            account_ids=covered_ids,
+            records=records,
+            cycle_start=cycle_start,
+            cycle_end=cycle_end,
+            as_of=ref_dt,
+        )
 
         due_recs = recon.statements_by_account.get(acc_id, [])
         avg_due: Decimal | None = None
@@ -1670,6 +1892,10 @@ def compute_credit_card_cycle_metrics(
             "cycle_tx_count": cycle_tx_count,
             "projected_emi_amount": projected_emi_amount,
             "projected_emi_count": projected_emi_count,
+            "projected_fuel_surcharge": fuel_proj["projected_fuel_surcharge"],
+            "projected_fuel_rebate": fuel_proj["projected_fuel_rebate"],
+            "projected_fuel_net_adjustment": fuel_proj["projected_fuel_net_adjustment"],
+            "projected_fuel_tx_count": fuel_proj["projected_fuel_tx_count"],
             "cycle_start": cycle_start,
             "cycle_end": cycle_end,
             "cycle_configured": cycle_configured,
@@ -1812,6 +2038,12 @@ def compute_credit_card_recurring_bills(
         cycle_spend: Decimal = info["cycle_spend"]
         projected_emi_amount: Decimal = info.get("projected_emi_amount", Decimal(0))
         projected_emi_count: int = info.get("projected_emi_count", 0)
+        projected_fuel_surcharge: Decimal = info.get("projected_fuel_surcharge", Decimal(0))
+        projected_fuel_rebate: Decimal = info.get("projected_fuel_rebate", Decimal(0))
+        projected_fuel_net_adjustment: Decimal = info.get(
+            "projected_fuel_net_adjustment", Decimal(0)
+        )
+        projected_fuel_tx_count: int = info.get("projected_fuel_tx_count", 0)
         running_tally = sum(
             (
                 max(Decimal(0), proj_by_id[cid].current_balance)
@@ -1898,6 +2130,10 @@ def compute_credit_card_recurring_bills(
 
         included_emi_forecast = Decimal(0)
         included_emi_count = 0
+        included_fuel_surcharge = Decimal(0)
+        included_fuel_rebate = Decimal(0)
+        included_fuel_net = Decimal(0)
+        included_fuel_tx_count = 0
 
         # Expected amount & billing status: use unpaid statement due first, then live running tally
         # (never historical avg_due). When this period's bill is already paid in current month,
@@ -1924,9 +2160,15 @@ def compute_credit_card_recurring_bills(
             billing_status = "due"
         elif is_current_or_future:
             accruing_amount = running_tally if running_tally > 0 else cycle_spend
-            expected_amount = float(accruing_amount + projected_emi_amount)
+            expected_amount = float(
+                accruing_amount + projected_emi_amount + projected_fuel_net_adjustment
+            )
             included_emi_forecast = projected_emi_amount
             included_emi_count = projected_emi_count if projected_emi_amount > 0 else 0
+            included_fuel_surcharge = projected_fuel_surcharge
+            included_fuel_rebate = projected_fuel_rebate
+            included_fuel_net = projected_fuel_net_adjustment
+            included_fuel_tx_count = projected_fuel_tx_count
             billing_status = (
                 "accruing" if expected_amount > 0 else ("paid" if paid_in_period else "accruing")
             )
@@ -1981,6 +2223,10 @@ def compute_credit_card_recurring_bills(
                 "cycle_spend": float(cycle_spend),
                 "projected_emi_amount": float(included_emi_forecast),
                 "projected_emi_count": included_emi_count,
+                "projected_fuel_surcharge": float(included_fuel_surcharge),
+                "projected_fuel_rebate": float(included_fuel_rebate),
+                "projected_fuel_net_adjustment": float(included_fuel_net),
+                "projected_fuel_tx_count": included_fuel_tx_count,
                 "running_balance": float(running_tally),
                 "cycle_tx_count": info["cycle_tx_count"],
                 "cycle_start": info["cycle_start"].isoformat(),

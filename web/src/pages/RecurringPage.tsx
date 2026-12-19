@@ -383,6 +383,11 @@ export default function RecurringPage() {
                                   {b.projected_emi_amount != null && b.projected_emi_amount > 0
                                     ? ` · Includes ${formatMoney(b.projected_emi_amount)} projected EMI${b.projected_emi_count ? ` from ${b.projected_emi_count} plan${b.projected_emi_count === 1 ? "" : "s"}` : ""}`
                                     : ""}
+                                  {b.projected_fuel_tx_count != null && b.projected_fuel_tx_count > 0
+                                    ? (b.projected_fuel_rebate ?? 0) > 0
+                                      ? ` · Est. fuel rebate −${formatMoney(b.projected_fuel_rebate ?? 0)} (net ${(b.projected_fuel_net_adjustment ?? 0) >= 0 ? "+" : "−"}${formatMoney(Math.abs(b.projected_fuel_net_adjustment ?? 0))})`
+                                      : ` · Est. fuel surcharge +${formatMoney(b.projected_fuel_surcharge ?? 0)}`
+                                    : ""}
                                   {b.billing_status === "due"
                                     ? " · Statement due"
                                     : (b.paid_date || b.last_paid_date)

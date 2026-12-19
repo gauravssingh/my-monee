@@ -561,6 +561,17 @@ def compute_cashflow_runway(
         if unpaid_stmt_due <= 0 and (target_year, target_month) >= (now_ist.year, now_ist.month):
             projected_emi_due = float(info.get("projected_emi_amount", Decimal(0)))
 
+        # Unbilled fuel surcharge / rebate projection applies to accruing post-statement spend.
+        projected_fuel_surcharge = 0.0
+        projected_fuel_rebate = 0.0
+        projected_fuel_net = 0.0
+        projected_fuel_tx_count = 0
+        if (target_year, target_month) >= (now_ist.year, now_ist.month):
+            projected_fuel_surcharge = float(info.get("projected_fuel_surcharge", Decimal(0)))
+            projected_fuel_rebate = float(info.get("projected_fuel_rebate", Decimal(0)))
+            projected_fuel_net = float(info.get("projected_fuel_net_adjustment", Decimal(0)))
+            projected_fuel_tx_count = int(info.get("projected_fuel_tx_count", 0))
+
         sched = schedules.get(acc_id)
         cycle_known = (
             eff_end_day is not None
@@ -614,11 +625,21 @@ def compute_cashflow_runway(
         # Effective accrued balance hitting cash: include post-statement balance for carryover cards
         # so partial statement payments don't drop newly accrued unbilled charges.
         if unpaid_stmt_due > 0:
-            active_due_amt = (
-                unpaid_stmt_due if default_hits_pre_salary else max(unpaid_stmt_due, current_bal)
-            )
+            if default_hits_pre_salary:
+                active_due_amt = unpaid_stmt_due
+                projected_fuel_surcharge = 0.0
+                projected_fuel_rebate = 0.0
+                projected_fuel_net = 0.0
+                projected_fuel_tx_count = 0
+            else:
+                active_due_amt = max(unpaid_stmt_due, current_bal + projected_fuel_net)
+                if active_due_amt <= unpaid_stmt_due:
+                    projected_fuel_surcharge = 0.0
+                    projected_fuel_rebate = 0.0
+                    projected_fuel_net = 0.0
+                    projected_fuel_tx_count = 0
         else:
-            active_due_amt = max(current_bal, cycle_spend) + projected_emi_due
+            active_due_amt = max(current_bal, cycle_spend) + projected_emi_due + projected_fuel_net
 
         formal_due_hits_pre_salary = bool(
             formal_due_date is not None and formal_due_date.date() <= next_salary_date.date()
@@ -658,6 +679,10 @@ def compute_cashflow_runway(
                 "projected_emi_count": info.get("projected_emi_count", 0)
                 if projected_emi_due > 0
                 else 0,
+                "projected_fuel_surcharge": projected_fuel_surcharge,
+                "projected_fuel_rebate": projected_fuel_rebate,
+                "projected_fuel_net_adjustment": projected_fuel_net,
+                "projected_fuel_tx_count": projected_fuel_tx_count,
                 "expected_cash_amount": active_due_amt,
                 "current_bill_already_paid": current_bill_already_paid,
                 "next_release_date": next_release_date.date().isoformat()
@@ -687,6 +712,8 @@ def compute_cashflow_runway(
         c["expected_cash_amount"] for c in card_routes if not c["default_hits_pre_salary"]
     )
     projected_emi_due = sum(c["projected_emi_amount"] for c in card_routes)
+    projected_fuel_rebate_due = sum(c["projected_fuel_rebate"] for c in card_routes)
+    projected_fuel_net_due = sum(c["projected_fuel_net_adjustment"] for c in card_routes)
     remaining_pre_salary_due = remaining_fixed_due + pre_salary_cc_due
     cash_only_safe = operating_cash - remaining_pre_salary_due
 
@@ -743,6 +770,8 @@ def compute_cashflow_runway(
             "remaining_pre_salary_due": remaining_pre_salary_due,
             "post_salary_cc_carryover": post_salary_cc_carry,
             "projected_emi_due": projected_emi_due,
+            "projected_fuel_rebate_due": projected_fuel_rebate_due,
+            "projected_fuel_net_due": projected_fuel_net_due,
             "next_month_fixed_baseline": next_month_fixed_baseline,
             "upcoming_fixed_bills": upcoming_fixed,
         },
