@@ -45,21 +45,21 @@ DECLINED_ALERT = re.compile(
 # because parse_amount() took the first INR figure in the body.
 LIMIT_AMOUNT = re.compile(
     r"(?:Available\s+Limit|Total\s+Credit\s+Limit)[^0-9]{0,20}(?:INR|Rs\.?|₹)\s*[0-9][0-9,]*\.?[0-9]*",
-    re.I,
+    re.IGNORECASE,
 )
 CARD_CURRENCY = r"INR|USD|EUR|GBP|AED|SGD|CAD|AUD"
 LABELED_TX_AMOUNT = re.compile(
     rf"Transaction\s+Amount\s*:?\s*(?:(?P<ccy>{CARD_CURRENCY})\s*)?(?P<amount>[0-9][0-9,]*\.?[0-9]*)",
-    re.I,
+    re.IGNORECASE,
 )
 SUBJECT_SPEND_AMOUNT = re.compile(
     rf"(?:(?P<ccy>{CARD_CURRENCY})\s*)?(?P<amount>[0-9][0-9,]*\.?[0-9]*)\s+spent\s+on\s+credit\s+card",
-    re.I,
+    re.IGNORECASE,
 )
 INR_EQUIVALENT = re.compile(
     r"(?:Amount\s+in\s+INR|INR\s+equivalent|Converted\s+amount)[^0-9]{0,20}"
     r"(?:INR|Rs\.?|₹)\s*(?P<amount>[0-9][0-9,]*\.?[0-9]*)",
-    re.I,
+    re.IGNORECASE,
 )
 
 

@@ -205,7 +205,10 @@ def test_mymonee_oidc_web_lan_ios_and_logout(tmp_path: Path, monkeypatch):
     assert client.get("/api/overview").status_code == 401
     assert client.post("/api/auth/login", json={"pin": "1234"}).status_code == 403
     assert client.post("/api/auth/setup", json={"pin": "1234"}).status_code == 403
-    assert client.post("/api/auth/change-pin", json={"old_pin": "1234", "new_pin": "5678"}).status_code == 403
+    assert (
+        client.post("/api/auth/change-pin", json={"old_pin": "1234", "new_pin": "5678"}).status_code
+        == 403
+    )
 
     # 2. LAN HTTP request builds LAN callback URI and sets non-Secure session cookie.
     lan_headers = {"host": "192.168.68.57:8477"}
@@ -259,14 +262,19 @@ def test_mymonee_oidc_web_lan_ios_and_logout(tmp_path: Path, monkeypatch):
     )
     assert r_ios_cb.status_code == 302
     assert r_ios_cb.headers["location"].startswith("mymonee://auth/callback?code=")
-    ios_code = urllib.parse.parse_qs(urllib.parse.urlparse(r_ios_cb.headers["location"]).query)["code"][0]
+    ios_code = urllib.parse.parse_qs(urllib.parse.urlparse(r_ios_cb.headers["location"]).query)[
+        "code"
+    ][0]
 
     ex = client.post("/api/auth/oidc/ios-exchange", json={"code": ios_code})
     assert ex.status_code == 200
     bearer = ex.json()["token"]
     # Single-use: second exchange must fail.
     assert client.post("/api/auth/oidc/ios-exchange", json={"code": ios_code}).status_code == 401
-    assert client.get("/api/overview", headers={"Authorization": f"Bearer {bearer}"}).status_code == 200
+    assert (
+        client.get("/api/overview", headers={"Authorization": f"Bearer {bearer}"}).status_code
+        == 200
+    )
 
     # 6. Back-channel logout revokes Bearer session immediately.
     now = int(time.time())
@@ -287,4 +295,7 @@ def test_mymonee_oidc_web_lan_ios_and_logout(tmp_path: Path, monkeypatch):
     bc = client.post("/api/auth/oidc/backchannel-logout", data={"logout_token": logout_tok})
     assert bc.status_code == 200
     assert bc.json()["revoked"] == 1
-    assert client.get("/api/overview", headers={"Authorization": f"Bearer {bearer}"}).status_code == 401
+    assert (
+        client.get("/api/overview", headers={"Authorization": f"Bearer {bearer}"}).status_code
+        == 401
+    )

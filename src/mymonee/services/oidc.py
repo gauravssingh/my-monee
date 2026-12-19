@@ -83,14 +83,14 @@ class OidcConfig:
         require_verified = os.environ.get(
             "MYMONEE_OIDC_REQUIRE_VERIFIED_EMAIL", "true"
         ).strip().lower() not in {"0", "false", "no"}
-        logout_enabled = os.environ.get(
-            "MYMONEE_OIDC_LOGOUT", "true"
-        ).strip().lower() not in {"0", "false", "no"}
+        logout_enabled = os.environ.get("MYMONEE_OIDC_LOGOUT", "true").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+        }
 
         raw_emails = os.environ.get("MYMONEE_OIDC_ALLOWED_EMAILS", "")
-        allowed_emails = tuple(
-            e.strip().lower() for e in raw_emails.split(",") if e.strip()
-        )
+        allowed_emails = tuple(e.strip().lower() for e in raw_emails.split(",") if e.strip())
 
         return cls(
             enabled=enabled,
@@ -99,7 +99,8 @@ class OidcConfig:
             client_secret=client_secret,
             oidc_only=oidc_only,
             logout_enabled=logout_enabled and enabled,
-            provider_name=os.environ.get("MYMONEE_OIDC_PROVIDER_NAME", "Pocket ID").strip() or "Pocket ID",
+            provider_name=os.environ.get("MYMONEE_OIDC_PROVIDER_NAME", "Pocket ID").strip()
+            or "Pocket ID",
             public_url=os.environ.get("MYMONEE_PUBLIC_URL", "").strip().rstrip("/"),
             redirect_uri=os.environ.get("MYMONEE_OIDC_REDIRECT_URI", "").strip(),
             scopes=os.environ.get("MYMONEE_OIDC_SCOPES", "openid email profile groups").strip(),
@@ -203,7 +204,11 @@ class OidcService:
     def _get_discovery(self, *, force_refresh: bool = False) -> dict[str, Any]:
         now = time.time()
         with self._lock:
-            if not force_refresh and self._discovery is not None and now < self._discovery_expires_at:
+            if (
+                not force_refresh
+                and self._discovery is not None
+                and now < self._discovery_expires_at
+            ):
                 return self._discovery
 
         url = f"{self.config.issuer}/.well-known/openid-configuration"
@@ -283,15 +288,17 @@ class OidcService:
         verifier = _b64url_encode(secrets.token_bytes(32))
         redirect_uri = self.callback_url_for(request)
 
-        cookie_token = self._sign_payload({
-            "state": state,
-            "nonce": nonce,
-            "verifier": verifier,
-            "client": client_kind,
-            "next": next_url,
-            "redirect_uri": redirect_uri,
-            "exp": int(time.time()) + OIDC_TRANSACTION_TTL_SECONDS,
-        })
+        cookie_token = self._sign_payload(
+            {
+                "state": state,
+                "nonce": nonce,
+                "verifier": verifier,
+                "client": client_kind,
+                "next": next_url,
+                "redirect_uri": redirect_uri,
+                "exp": int(time.time()) + OIDC_TRANSACTION_TTL_SECONDS,
+            }
+        )
 
         params = {
             "response_type": "code",
@@ -360,8 +367,14 @@ class OidcService:
         ).strip()
         raw_groups = claims.get("groups")
 
-        if (not email or raw_groups is None) and discovery.get("userinfo_endpoint") and token_body.get("access_token"):
-            userinfo = self._fetch_userinfo(discovery["userinfo_endpoint"], str(token_body["access_token"]))
+        if (
+            (not email or raw_groups is None)
+            and discovery.get("userinfo_endpoint")
+            and token_body.get("access_token")
+        ):
+            userinfo = self._fetch_userinfo(
+                discovery["userinfo_endpoint"], str(token_body["access_token"])
+            )
             if not email:
                 email = str(userinfo.get("email", "")).strip()
                 email_verified = bool(userinfo.get("email_verified", email_verified))
@@ -443,7 +456,10 @@ class OidcService:
             raise OidcError("Back-channel logout token must not contain 'nonce'.")
 
         events = claims.get("events")
-        if not isinstance(events, dict) or "http://schemas.openid.net/event/backchannel-logout" not in events:
+        if (
+            not isinstance(events, dict)
+            or "http://schemas.openid.net/event/backchannel-logout" not in events
+        ):
             raise OidcError("Back-channel logout token is missing required logout event.")
 
         subject = str(claims.get("sub", "")).strip()

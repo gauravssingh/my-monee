@@ -240,7 +240,7 @@ INR 1193000
         thread_id="t_cc_usd",
         sender="Axis Bank Alerts <alerts@axis.bank.in>",
         subject="USD 12.74 spent on credit card no. XX7315",
-        received_at=datetime(2026, 10, 19, 6, 50, 8, tzinfo=timezone.utc),
+        received_at=datetime(2026, 10, 19, 6, 50, 8, tzinfo=UTC),
         body_text=body_text,
     )
     parsed = parser.parse(email)
@@ -274,7 +274,7 @@ INR 1103269.04
         thread_id="t_cc_usd",
         sender="Axis Bank Alerts <alerts@axis.bank.in>",
         subject="USD 12.74 spent on credit card no. XX7315",
-        received_at=datetime(2026, 10, 19, 6, 50, 8, tzinfo=timezone.utc),
+        received_at=datetime(2026, 10, 19, 6, 50, 8, tzinfo=UTC),
         body_text=body_text,
     )
     parsed = parser.parse(email)

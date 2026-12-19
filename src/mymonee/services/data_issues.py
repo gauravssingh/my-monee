@@ -246,7 +246,7 @@ def _suggested_amount(raw: str) -> Decimal:
 def _suggested_date(raw: str, current: datetime) -> datetime:
     text = raw.strip()
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         try:
             parsed = date_parser.parse(text, dayfirst=True)
@@ -326,41 +326,40 @@ def resolve_data_issues_bulk(
             issue.resolved_note = resolved_note
 
         # When resolving, ensure the underlying transaction reflects the confirmed status
-        if status == DataIssueStatus.RESOLVED:
-            if tx is not None:
-                if applied:
-                    tx.user_verified = True
-                    tx.needs_review = False
-                    sync_transaction_postings(session, tx)
-                if issue.issue_type == DataIssueType.NOT_A_TRANSACTION.value:
-                    tx.category_id = None
-                    tx.subcategory_id = None
-                    tx.transaction_type = TransactionType.NOT_A_TRANSACTION
-                    tx.is_transfer = False
-                    tx.is_refund = False
-                    tx.excludes_from_spending = True
-                    tx.needs_review = False
-                    tx.user_verified = True
-                    tx.classification_source = "user"
-                    extra = dict(tx.extra_json or {})
-                    extra["not_a_transaction"] = True
-                    tx.extra_json = extra
-                    sync_transaction_postings(session, tx)
-                    tx.updated_at = utcnow()
-                    _unlink_statement_matches(session, tx.id)
-                    if tx.source_email_id:
-                        email = session.get(Email, tx.source_email_id)
-                        if email is not None:
-                            email.parse_status = EmailParseStatus.SKIPPED
-                            email.parse_error = "Marked by user as not a transaction email"
-                            email.updated_at = utcnow()
-                elif issue.issue_type == DataIssueType.DUPLICATE.value:
-                    tx.is_duplicate = True
-                    tx.excludes_from_spending = True
-                    tx.needs_review = False
-                    tx.user_verified = True
-                    tx.updated_at = utcnow()
-                    _unlink_statement_matches(session, tx.id)
+        if status == DataIssueStatus.RESOLVED and tx is not None:
+            if applied:
+                tx.user_verified = True
+                tx.needs_review = False
+                sync_transaction_postings(session, tx)
+            if issue.issue_type == DataIssueType.NOT_A_TRANSACTION.value:
+                tx.category_id = None
+                tx.subcategory_id = None
+                tx.transaction_type = TransactionType.NOT_A_TRANSACTION
+                tx.is_transfer = False
+                tx.is_refund = False
+                tx.excludes_from_spending = True
+                tx.needs_review = False
+                tx.user_verified = True
+                tx.classification_source = "user"
+                extra = dict(tx.extra_json or {})
+                extra["not_a_transaction"] = True
+                tx.extra_json = extra
+                sync_transaction_postings(session, tx)
+                tx.updated_at = utcnow()
+                _unlink_statement_matches(session, tx.id)
+                if tx.source_email_id:
+                    email = session.get(Email, tx.source_email_id)
+                    if email is not None:
+                        email.parse_status = EmailParseStatus.SKIPPED
+                        email.parse_error = "Marked by user as not a transaction email"
+                        email.updated_at = utcnow()
+            elif issue.issue_type == DataIssueType.DUPLICATE.value:
+                tx.is_duplicate = True
+                tx.excludes_from_spending = True
+                tx.needs_review = False
+                tx.user_verified = True
+                tx.updated_at = utcnow()
+                _unlink_statement_matches(session, tx.id)
 
         updated.append(issue)
 

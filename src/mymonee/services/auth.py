@@ -67,6 +67,7 @@ def is_auth_configured(session: Session | None = None) -> bool:
 
     if session is None:
         from mymonee.db.session import get_session_factory
+
         with get_session_factory()() as db_session:
             return is_auth_configured(db_session)
 
@@ -108,7 +109,9 @@ def change_master_pin(session: Session, old_pin: str, new_pin: str) -> str:
         return set_master_pin(session, new_pin)
 
     salt_bytes = bytes.fromhex(stored_salt)
-    derived = hashlib.pbkdf2_hmac("sha256", str(old_pin).strip().encode("utf-8"), salt_bytes, ITERATIONS)
+    derived = hashlib.pbkdf2_hmac(
+        "sha256", str(old_pin).strip().encode("utf-8"), salt_bytes, ITERATIONS
+    )
     if not hmac.compare_digest(derived.hex(), stored_hash):
         raise HTTPException(status_code=401, detail="Incorrect existing PIN")
 
@@ -123,7 +126,9 @@ def verify_master_pin(session: Session, pin: str) -> str:
         raise HTTPException(status_code=400, detail="Master PIN is not configured yet")
 
     salt_bytes = bytes.fromhex(stored_salt)
-    derived = hashlib.pbkdf2_hmac("sha256", str(pin).strip().encode("utf-8"), salt_bytes, ITERATIONS)
+    derived = hashlib.pbkdf2_hmac(
+        "sha256", str(pin).strip().encode("utf-8"), salt_bytes, ITERATIONS
+    )
 
     if not hmac.compare_digest(derived.hex(), stored_hash):
         raise HTTPException(status_code=401, detail="Invalid PIN")
@@ -144,11 +149,7 @@ def _load_oidc_sessions(session: Session) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, dict):
         return {}
     now = int(time.time())
-    return {
-        k: v
-        for k, v in raw.items()
-        if isinstance(v, dict) and int(v.get("exp", 0)) > now
-    }
+    return {k: v for k, v in raw.items() if isinstance(v, dict) and int(v.get("exp", 0)) > now}
 
 
 def _save_oidc_sessions(session: Session, data: dict[str, dict[str, Any]]) -> None:
@@ -207,7 +208,11 @@ def revoke_oidc_sessions(
     to_remove = [
         k
         for k, v in sessions.items()
-        if (sid and v.get("sid") == sid and (not subject or not v.get("sub") or v.get("sub") == subject))
+        if (
+            sid
+            and v.get("sid") == sid
+            and (not subject or not v.get("sub") or v.get("sub") == subject)
+        )
         or (not sid and subject and v.get("sub") == subject)
     ]
     if not to_remove:
