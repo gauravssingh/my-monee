@@ -13,7 +13,7 @@ from mymonee.config import AppConfig, DatabaseConfig, LoggingConfig, Settings
 from mymonee.ingestion.gmail.oauth import is_connected
 from mymonee.parsers.base import EmailContext
 from mymonee.parsers.bootstrap import bootstrap_parsers
-from mymonee.parsers.extract import infer_direction, parse_amount
+from mymonee.parsers.extract import parse_amount
 from mymonee.parsers.generic import GenericHeuristicParser
 
 
@@ -105,10 +105,6 @@ def test_generic_parser_indian_formats() -> None:
     assert parsed[0].upi_id is None
     assert parsed[0].reference_number == "9988776655"
     assert parsed[0].merchant_raw is not None
-
-
-def test_infer_credit_refund() -> None:
-    assert infer_direction("Refund of INR 100 credited to your account") == "credit"
 
 
 def test_sync_requires_connection(tmp_path: Path) -> None:

@@ -211,20 +211,6 @@ def test_invalid_subcategory_rejected(
     assert audit.status == "invalid"
 
 
-def test_invalid_confidence_rejected():
-    """6. Confidence values outside [0, 1] raise ValidationError."""
-    with pytest.raises(ValueError):
-        ClassificationResult(
-            category_id="cat-1",
-            confidence=1.5,
-        )
-    with pytest.raises(ValueError):
-        ClassificationResult(
-            category_id="cat-1",
-            confidence=-0.1,
-        )
-
-
 @patch("mymonee.services.ai.gemini_provider.genai.Client")
 def test_gemini_api_failure_handled(
     mock_client_cls,

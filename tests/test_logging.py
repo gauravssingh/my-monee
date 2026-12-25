@@ -9,56 +9,43 @@ from mymonee.config import AppConfig, DatabaseConfig, LoggingConfig, Settings
 from mymonee.logging_setup import RedactingFilter, setup_logging
 
 
-def test_redacting_filter_masks_credentials() -> None:
+@pytest.mark.parametrize(
+    "msg,absent,present",
+    [
+        (
+            "Connecting with password: secretpassword123 and token: my_secret_token_abc",
+            ["secretpassword123", "my_secret_token_abc"],
+            ["[REDACTED]"],
+        ),
+        (
+            "Transaction charged to card 4111 2222 3333 4444 on merchant POS",
+            ["4111", "2222"],
+            ["****-****-****-4444"],
+        ),
+        (
+            "Authorization: Bearer ya29.a0AfH6SMBabc123456789 and Google key AIzaSyD9876543210123456789012345678",
+            ["ya29.a0AfH6SMBabc123456789", "AIzaSyD9876543210123456789012345678"],
+            ["[REDACTED_TOKEN]", "[REDACTED_API_KEY]"],
+        ),
+    ],
+    ids=["credentials", "card_numbers", "bearer_and_api_keys"],
+)
+def test_redacting_filter_masks_secrets(msg: str, absent: list[str], present: list[str]) -> None:
     redactor = RedactingFilter()
     record = logging.LogRecord(
         name="test",
         level=logging.INFO,
         pathname=__file__,
         lineno=10,
-        msg="Connecting with password: secretpassword123 and token: my_secret_token_abc",
+        msg=msg,
         args=(),
         exc_info=None,
     )
     assert redactor.filter(record) is True
-    assert "secretpassword123" not in record.msg
-    assert "my_secret_token_abc" not in record.msg
-    assert "[REDACTED]" in record.msg
-
-
-def test_redacting_filter_masks_card_numbers() -> None:
-    redactor = RedactingFilter()
-    record = logging.LogRecord(
-        name="test",
-        level=logging.INFO,
-        pathname=__file__,
-        lineno=20,
-        msg="Transaction charged to card 4111 2222 3333 4444 on merchant POS",
-        args=(),
-        exc_info=None,
-    )
-    assert redactor.filter(record) is True
-    assert "4111" not in record.msg
-    assert "2222" not in record.msg
-    assert "****-****-****-4444" in record.msg
-
-
-def test_redacting_filter_masks_bearer_and_api_keys() -> None:
-    redactor = RedactingFilter()
-    record = logging.LogRecord(
-        name="test",
-        level=logging.INFO,
-        pathname=__file__,
-        lineno=30,
-        msg="Authorization: Bearer ya29.a0AfH6SMBabc123456789 and Google key AIzaSyD9876543210123456789012345678",
-        args=(),
-        exc_info=None,
-    )
-    assert redactor.filter(record) is True
-    assert "ya29.a0AfH6SMBabc123456789" not in record.msg
-    assert "AIzaSyD9876543210123456789012345678" not in record.msg
-    assert "[REDACTED_TOKEN]" in record.msg
-    assert "[REDACTED_API_KEY]" in record.msg
+    for secret in absent:
+        assert secret not in record.msg
+    for marker in present:
+        assert marker in record.msg
 
 
 def test_redacting_filter_fails_closed_on_formatting_error() -> None:
