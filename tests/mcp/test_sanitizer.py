@@ -51,54 +51,23 @@ def test_canary_leak_fails_closed():
     assert "Unable to complete requested operation" in exc_info.value.to_public_message()
 
 
-def test_email_leak_fails_closed():
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Contact user at sensitive@example.com for invoice",
+        "Auth token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozqvE_vF_1234567890",
+        "Saved to /Users/example/private_ledger/secrets.json",
+        "Error occurred: Traceback (most recent call last):\n  File 'app.py', line 10\nZeroDivisionError",
+    ],
+    ids=["email", "jwt_bearer", "file_path", "traceback"],
+)
+def test_description_leak_fails_closed(description: str):
     item = TransactionItem(
         public_id="txn_123",
         date="2026-03-01",
         amount=Money(amount="100.00", currency="INR"),
         merchant="Valid Merchant",
-        description="Contact user at sensitive@example.com for invoice",
-    )
-    with pytest.raises(AgentServiceError) as exc_info:
-        validate_agent_dto(item)
-    assert exc_info.value.code == ErrorCode.INTERNAL
-
-
-def test_jwt_bearer_leak_fails_closed():
-    jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozqvE_vF_1234567890"
-    item = TransactionItem(
-        public_id="txn_123",
-        date="2026-03-01",
-        amount=Money(amount="100.00", currency="INR"),
-        merchant="Valid Merchant",
-        description=f"Auth token: {jwt}",
-    )
-    with pytest.raises(AgentServiceError) as exc_info:
-        validate_agent_dto(item)
-    assert exc_info.value.code == ErrorCode.INTERNAL
-
-
-def test_file_path_leak_fails_closed():
-    item = TransactionItem(
-        public_id="txn_123",
-        date="2026-03-01",
-        amount=Money(amount="100.00", currency="INR"),
-        merchant="Valid Merchant",
-        description="Saved to /Users/example/private_ledger/secrets.json",
-    )
-    with pytest.raises(AgentServiceError) as exc_info:
-        validate_agent_dto(item)
-    assert exc_info.value.code == ErrorCode.INTERNAL
-
-
-def test_traceback_leak_fails_closed():
-    tb = "Traceback (most recent call last):\n  File 'app.py', line 10\nZeroDivisionError"
-    item = TransactionItem(
-        public_id="txn_123",
-        date="2026-03-01",
-        amount=Money(amount="100.00", currency="INR"),
-        merchant="Valid Merchant",
-        description=f"Error occurred: {tb}",
+        description=description,
     )
     with pytest.raises(AgentServiceError) as exc_info:
         validate_agent_dto(item)

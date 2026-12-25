@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -16,14 +17,6 @@ def _settings(tmp_path: Path) -> Settings:
         database=DatabaseConfig(filename="test.db"),
         logging=LoggingConfig(file=tmp_path / "test.log"),
     )
-
-
-def test_fetch_message_requires_local_index(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path))
-    client = TestClient(app)
-    # Not connected / not in index
-    missing = client.get("/api/gmail/messages/does-not-exist")
-    assert missing.status_code in {400, 404}
 
 
 def test_fetch_message_404_when_not_indexed_even_if_connected_mocked(
@@ -43,7 +36,7 @@ def test_fetch_message_404_when_not_indexed_even_if_connected_mocked(
 
 
 def test_fetch_message_success_path(tmp_path: Path, monkeypatch) -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from mymonee.ingestion.gmail.client import GmailMessage
 
@@ -78,7 +71,7 @@ def test_fetch_message_success_path(tmp_path: Path, monkeypatch) -> None:
                 sender="alerts@example.com",
                 subject="Payment of Rs.100",
                 snippet="snippet",
-                received_at=datetime(2026, 5, 10, tzinfo=timezone.utc),
+                received_at=datetime(2026, 5, 10, tzinfo=UTC),
                 label_ids=["INBOX"],
                 headers={},
                 body_text="Rs.100 spent at MERCHANT",

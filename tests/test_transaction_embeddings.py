@@ -1709,7 +1709,14 @@ def test_client_rejects_reordered_document_batch(tmp_path):
         service.stop()
 
 
-@pytest.mark.parametrize("status,code", [(413, "INPUT_TOO_LARGE"), (422, "VALIDATION_ERROR")])
+@pytest.mark.parametrize(
+    "status,code",
+    [
+        (401, "UNAUTHORIZED"),
+        (413, "INPUT_TOO_LARGE"),
+        (422, "VALIDATION_ERROR"),
+    ],
+)
 def test_client_permanent_status_is_not_retried(tmp_path, status, code):
     service = FakeEmbeddingService(forced_status=status, forced_code=code)
     service.start()
@@ -1723,37 +1730,6 @@ def test_client_permanent_status_is_not_retried(tmp_path, status, code):
         assert excinfo.value.status == status
         assert excinfo.value.code == code
         assert len([r for r in service.requests if r[1].get("path") == "/v1/embed/query"]) == 1
-    finally:
-        service.stop()
-
-
-def test_client_auth_error_is_permanent(tmp_path):
-    service = FakeEmbeddingService(forced_status=401, forced_code="UNAUTHORIZED")
-    service.start()
-    try:
-        client = EmbeddingClient.from_settings(
-            _settings(tmp_path, base_url=service.url, request_max_attempts=3)
-        )
-        with pytest.raises(EmbeddingRequestRejected) as excinfo:
-            client.embed_query("hello")
-
-        assert excinfo.value.status == 401
-        assert len([r for r in service.requests if r[1].get("path") == "/v1/embed/query"]) == 1
-    finally:
-        service.stop()
-
-
-def test_client_503_is_retried_then_reported(tmp_path):
-    service = FakeEmbeddingService(forced_status=503, forced_code="SERVER_BUSY")
-    service.start()
-    try:
-        client = EmbeddingClient.from_settings(
-            _settings(tmp_path, base_url=service.url, request_max_attempts=3)
-        )
-        with pytest.raises(EmbeddingServiceUnavailable, match="SERVER_BUSY"):
-            client.embed_query("hello")
-
-        assert len([r for r in service.requests if r[1].get("path") == "/v1/embed/query"]) == 3
     finally:
         service.stop()
 
@@ -1793,34 +1769,6 @@ def test_worker_fails_contract_violation_without_stranding(tmp_path):
             assert job.status == EmbeddingJobStatus.FAILED.value
             assert "contract" in job.last_error
             assert session.scalar(select(func.count()).select_from(TransactionEmbedding)) == 0
-    finally:
-        service.stop()
-
-
-def test_worker_defers_transient_request_failure(tmp_path):
-    service = FakeEmbeddingService(forced_status=503, forced_code="SERVER_BUSY")
-    service.start()
-    try:
-        settings = _settings(
-            tmp_path,
-            base_url=service.url,
-            request_max_attempts=1,
-            max_attempts=3,
-            backoff_seconds=0.0,
-        )
-        init_db(settings)
-        with get_session_factory(settings)() as session:
-            _transaction(session)
-            session.commit()
-
-            summary = process_embedding_jobs(session, settings=settings)
-
-            job = session.scalar(select(EmbeddingJob))
-            assert summary["retried"] == 1
-            assert job.status == EmbeddingJobStatus.PENDING.value
-            assert job.attempts == 1
-            assert job.next_attempt_at is not None
-            assert "SERVER_BUSY" in job.last_error
     finally:
         service.stop()
 

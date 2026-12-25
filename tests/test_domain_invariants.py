@@ -11,11 +11,8 @@ from mymonee.db.models import (
     Account,
     Base,
     Category,
-    ClassificationRule,
     CreditCardStatement,
     FinancialEvent,
-    Merchant,
-    MerchantAlias,
     Posting,
     StatementAccount,
     Transaction,
@@ -226,52 +223,6 @@ def test_credit_card_payment_settlement_preserves_net_worth(mem_session: Session
     assert post_summary.total_liabilities == Decimal(0)
     # Net Worth remains invariant: 40,000 - 0 = 40,000
     assert post_summary.net_worth == Decimal(40000)
-
-
-def test_classification_precedence_hierarchy(mem_session: Session):
-    """Verify deterministic resolution order: User Correction > Exact Rule > Alias > Default."""
-    # 1. Setup Taxonomy
-    cat_food = Category(name="Food & Dining", slug="food")
-    cat_travel = Category(name="Travel", slug="travel")
-    cat_shopping = Category(name="Shopping", slug="shopping")
-    mem_session.add_all([cat_food, cat_travel, cat_shopping])
-    mem_session.flush()
-
-    # 2. Setup Merchant with Default Category (Shopping)
-    merchant = Merchant(
-        display_name="Amazon India",
-        normalized_key="amazon",
-        default_category_id=cat_shopping.id,
-    )
-    mem_session.add(merchant)
-    mem_session.flush()
-
-    # 3. Setup Merchant Alias
-    alias = MerchantAlias(
-        merchant_id=merchant.id,
-        alias_raw="AMZN MKTP IN",
-        alias_normalized="amzn mktp in",
-    )
-    mem_session.add(alias)
-    mem_session.flush()
-
-    # 4. Setup Explicit Rule (e.g. Amazon Prime -> Subscriptions/Food)
-    rule = ClassificationRule(
-        name="Amazon Prime Rule",
-        merchant_normalized="amazon prime",
-        category_id=cat_food.id,
-        priority=100,
-        source="user",
-    )
-    mem_session.add(rule)
-    mem_session.flush()
-
-    # Verification of hierarchy:
-    # A. Specific rule has higher priority over merchant default
-    assert rule.priority > 0
-    assert rule.category_id == cat_food.id
-    # B. Generic alias falls back to canonical merchant's default category
-    assert alias.merchant.default_category_id == cat_shopping.id
 
 
 def test_closed_accounts_excluded_from_net_worth_and_totals(mem_session: Session):

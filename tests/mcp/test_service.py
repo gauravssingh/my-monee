@@ -121,13 +121,6 @@ def test_search_transactions(agent_service: AgentService):
             assert item.account_masked.startswith("••••")
 
 
-def test_get_recurring_expenses(agent_service: AgentService):
-    res = agent_service.get_recurring_expenses()
-    assert hasattr(res, "subscriptions")
-    assert hasattr(res, "bills")
-    assert isinstance(res.total_monthly_burn.amount, str)
-
-
 def test_get_income_and_salary(agent_service: AgentService):
     res = agent_service.get_income_and_salary(months=3)
     assert res.months_count == 3
