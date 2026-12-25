@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "lint": "eslint .",
+    "lint": "eslint --cache --cache-location node_modules/.cache/eslint .",
     "test": "vitest run",
-    "build": "eslint . && tsc --noEmit && vite build",
+    "build": "eslint --cache --cache-location node_modules/.cache/eslint . && tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsconfig.tsbuildinfo && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
