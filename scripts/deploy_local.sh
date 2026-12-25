@@ -81,12 +81,12 @@ echo "→ Verifying daemon health check..."
 HEALTH_URL="http://127.0.0.1:8477/api/health"
 HEALTHY=false
 
-for i in {1..10}; do
+for i in {1..100}; do
     if curl -sf "$HEALTH_URL" >/dev/null 2>&1; then
         HEALTHY=true
         break
     fi
-    sleep 1
+    sleep 0.1
 done
 
 if [ "$HEALTHY" = true ]; then
