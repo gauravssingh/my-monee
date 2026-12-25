@@ -717,3 +717,123 @@ def test_near_full_cc_payment_reduces_statement_due_and_carryover_safe_to_spend(
     assert rw["commitments"]["post_salary_cc_carryover"] == 608.48
     assert rw["runway"]["carryover_safe"] > 150000.0
     assert rw["runway"]["free_two_months"] > 150000.0
+
+
+def test_bank_statement_matched_cc_payment_reduces_ledger_balance_and_runway(
+    db_session: Session,
+) -> None:
+    """When a CC bill is paid only via a validated bank statement debit (no matching bank email
+    transaction row), ledger liability and cashflow runway must still subtract the paid bill."""
+    from mymonee.db.models import StatementTransaction, new_id
+    from mymonee.services.credit_cards import reconcile_credit_card_payments
+
+    axis = Account(
+        id=new_id(),
+        name="Axis Bank",
+        account_type="bank",
+        account_number_masked="1022",
+        is_asset=True,
+        is_liability=False,
+        cash_role="operating",
+        opening_balance=20000.0,
+        currency="INR",
+        status="active",
+    )
+    scapia = Account(
+        id=new_id(),
+        name="Scapia VISA Credit Card",
+        account_type="credit_card",
+        card_last4="0863",
+        is_asset=False,
+        is_liability=True,
+        billing_cycle_start_day=21,
+        billing_cycle_end_day=20,
+        statement_release_day=21,
+        payment_due_day=8,
+        opening_balance=0.0,
+        currency="INR",
+        status="active",
+    )
+    db_session.add_all([axis, scapia])
+    db_session.flush()
+
+    cc_stmt = CreditCardStatement(
+        id=new_id(),
+        account_id=scapia.id,
+        issuer="SCAPIA",
+        statement_type="CREDIT_CARD",
+        card_last4="0863",
+        statement_period_start=datetime(2026, 10, 21, tzinfo=UTC),
+        statement_period_end=datetime(2026, 11, 20, tzinfo=UTC),
+        statement_date=datetime(2026, 11, 21, tzinfo=UTC),
+        payment_due_date=datetime(2026, 12, 9, tzinfo=UTC),
+        total_amount_due=Decimal("204391.00"),
+        original_filename="scapia_nov_2026.pdf",
+        status="VALIDATED",
+        validation_status="VALIDATED",
+    )
+    bank_stmt = CreditCardStatement(
+        id=new_id(),
+        account_id=axis.id,
+        issuer="AXIS_BANK",
+        statement_type="BANK_ACCOUNT",
+        statement_period_start=datetime(2026, 11, 1, tzinfo=UTC),
+        statement_period_end=datetime(2026, 11, 30, tzinfo=UTC),
+        statement_date=datetime(2026, 12, 1, tzinfo=UTC),
+        original_filename="axis_nov_2026.pdf",
+        status="VALIDATED",
+        validation_status="VALIDATED",
+    )
+    db_session.add_all([cc_stmt, bank_stmt])
+    db_session.flush()
+
+    db_session.add(
+        StatementTransaction(
+            id=new_id(),
+            statement_id=bank_stmt.id,
+            transaction_date=datetime(2026, 11, 21, tzinfo=UTC),
+            description="UPI/P2M/669133322393/THE FEDERAL BANK LIMI/Pay vi/AXIS BANK",
+            transaction_type="DEBIT",
+            amount=Decimal("204391.00"),
+            debit_amount=Decimal("204391.00"),
+            source_row=0,
+        )
+    )
+
+    # Post-statement spend on Scapia (after 2026-11-21 cutoff)
+    ev = FinancialEvent(
+        id=new_id(),
+        event_type="purchase",
+        event_date=datetime(2026, 12, 13, 5, 11, tzinfo=UTC),
+        description="OpenRouter",
+    )
+    db_session.add(ev)
+    db_session.flush()
+    db_session.add(
+        Posting(
+            id=new_id(),
+            event_id=ev.id,
+            account_id=scapia.id,
+            direction="debit",
+            posting_type="liability_increase",
+            amount=Decimal("4791.38"),
+        )
+    )
+    db_session.commit()
+
+    recon = reconcile_credit_card_payments(db_session, apply_classification=False)
+    assert recon.statements_by_id[cc_stmt.id].payment_status == "PAID"
+    assert any(
+        entry[2] == Decimal("204391.00") for entry in recon.bank_payments_by_card.get(scapia.id, [])
+    )
+
+    rw = compute_cashflow_runway(
+        db_session, year=2026, month=12, now=datetime(2026, 12, 25, 17, 0, tzinfo=UTC)
+    )
+    scapia_route = next(
+        r for r in rw["card_routes"] if r["account_name"] == "Scapia VISA Credit Card"
+    )
+    assert scapia_route["current_bill_already_paid"] is True
+    assert scapia_route["unpaid_statement_due"] == 0.0
+    assert scapia_route["current_balance"] == 4791.38
+    assert scapia_route["expected_cash_amount"] == 4791.38

@@ -940,6 +940,37 @@ def reconcile_credit_card_payments(
                         linked_pairs.add((deb.transaction_id, cred.transaction_id))
         session.flush()
 
+    # Ensure validated bank_statement-matched payments are also visible to ledger liability
+    # calculations and period payment totals when no bank email transaction row matched the bill.
+    for stmt in statements:
+        if not stmt.matched_debits:
+            continue
+        existing = bank_payments_by_card.get(stmt.account_id, [])
+        existing_tx_ids = {entry[0] for entry in existing}
+        for deb in stmt.matched_debits:
+            if deb.source_kind != "bank_statement":
+                continue
+            if deb.transaction_id in existing_tx_ids:
+                continue
+            already_covered = any(
+                (entry[3] == stmt.statement_id or abs((entry[1] - deb.transaction_date).days) <= 4)
+                and abs(entry[2] - deb.amount) <= Decimal("1.00")
+                for entry in existing
+            )
+            if already_covered:
+                continue
+            bank_payments_by_card.setdefault(stmt.account_id, []).append(
+                (
+                    deb.transaction_id,
+                    deb.transaction_date,
+                    deb.amount,
+                    stmt.statement_id,
+                    "",
+                )
+            )
+            existing = bank_payments_by_card[stmt.account_id]
+            existing_tx_ids.add(deb.transaction_id)
+
     return CCReconciliationResult(
         statements=statements,
         statements_by_id=statements_by_id,
