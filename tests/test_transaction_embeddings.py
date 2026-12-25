@@ -324,7 +324,11 @@ class FakeEmbeddingService:
                 return None
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.01},
+            daemon=True,
+        )
         self._thread.start()
 
     def stop(self) -> None:
@@ -1637,7 +1641,7 @@ def test_concurrent_enqueue_does_not_duplicate_jobs(env):
             barrier.wait(timeout=15)
             try:
                 enqueue_transaction_embeddings(session, contract=contract)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 errors.append(repr(exc))
 
     threads = [threading.Thread(target=worker) for _ in range(2)]
