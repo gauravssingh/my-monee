@@ -7,10 +7,12 @@ accuracy of financial facts, response time, token usage, and cost.
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +74,7 @@ def run_benchmark_case(case: dict[str, Any], verbose: bool = True) -> dict[str, 
         if usage_path.exists() and usage_path.stat().st_size > 0:
             try:
                 usage_data = json.loads(usage_path.read_text(encoding="utf-8"))
-            except Exception:  # noqa: BLE001, S110
+            except Exception:
                 pass
 
         res = {
@@ -100,13 +102,36 @@ def run_benchmark_case(case: dict[str, Any], verbose: bool = True) -> dict[str, 
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="MyMonee ↔ Hermes Agent MCP benchmark")
+    parser.add_argument(
+        "--sequential",
+        action="store_true",
+        help="Run benchmark cases sequentially instead of concurrently",
+    )
+    args = parser.parse_args()
+
     print("=" * 60)
     print("MyMonee ↔ Hermes Agent End-to-End MCP Benchmark")
     print("=" * 60)
 
-    results = []
-    for case in BENCHMARK_CASES:
-        results.append(run_benchmark_case(case))
+    t_start = time.monotonic()
+    if args.sequential or len(BENCHMARK_CASES) <= 1:
+        results = [run_benchmark_case(case) for case in BENCHMARK_CASES]
+    else:
+        # Each case is an independent read-only query; run concurrently to cut wall time (~3x).
+        with ThreadPoolExecutor(max_workers=len(BENCHMARK_CASES)) as executor:
+            results = list(
+                executor.map(lambda c: run_benchmark_case(c, verbose=False), BENCHMARK_CASES)
+            )
+        for res in results:
+            tag = "✓ PASS" if res["status"] == "PASS" else "✗ FAIL"
+            print(
+                f"[{tag}] {res['name']} ({res['duration_sec']}s, {res['tokens']} tokens, ${res['cost_usd']:.5f})"
+            )
+            print(f"  Query:  {res['query']}")
+            print(f"  Answer: {res['output'][:150]}...")
+            print("-" * 60)
+    wall_duration = time.monotonic() - t_start
 
     passed = sum(1 for r in results if r["status"] == "PASS")
     total = len(results)
@@ -115,6 +140,7 @@ def main() -> None:
 
     print("\nSummary:")
     print(f"  Passed: {passed}/{total} ({passed / total * 100:.1f}%)")
+    print(f"  Wall Time:   {wall_duration:.2f}s")
     print(f"  Avg Latency: {avg_duration:.2f}s")
     print(f"  Total Cost:  ${total_cost:.5f}")
     print("=" * 60)
