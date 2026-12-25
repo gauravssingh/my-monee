@@ -5,15 +5,16 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Resolve DB path via the canonical application config resolver if python/venv is available
-RESOLVED_DB=""
-if [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
-  RESOLVED_DB="$("$REPO_ROOT/.venv/bin/python" -c 'from mymonee.config import Settings; print(Settings().database_path())' 2>/dev/null || true)"
-elif command -v python3 >/dev/null 2>&1; then
-  RESOLVED_DB="$(python3 -c 'from mymonee.config import Settings; print(Settings().database_path())' 2>/dev/null || true)"
+# Fast-path explicit env overrides without spawning Python for config resolution
+DB_PATH="${MYMONEE_DB_PATH:-${EXPENSE_TRACKER_DB_PATH:-}}"
+if [[ -z "$DB_PATH" ]]; then
+  # Resolve DB path via the canonical application config resolver if python/venv is available
+  if [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
+    DB_PATH="$("$REPO_ROOT/.venv/bin/python" -c 'from mymonee.config import Settings; print(Settings().database_path())' 2>/dev/null || true)"
+  elif command -v python3 >/dev/null 2>&1; then
+    DB_PATH="$(python3 -c 'from mymonee.config import Settings; print(Settings().database_path())' 2>/dev/null || true)"
+  fi
 fi
-
-DB_PATH="${MYMONEE_DB_PATH:-${EXPENSE_TRACKER_DB_PATH:-${RESOLVED_DB:-}}}"
 
 # Fallback heuristic if resolution was empty
 if [[ -z "$DB_PATH" ]]; then
